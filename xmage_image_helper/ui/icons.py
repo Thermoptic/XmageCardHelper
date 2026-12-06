@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 S = 2  # render at 2x for crisp edges
 
@@ -76,6 +76,30 @@ def clock_icon(color: str, size: int = 18) -> QIcon:
         p.drawLine(QPointF(0.5, 0.5), QPointF(0.5, 0.27))
         p.drawLine(QPointF(0.5, 0.5), QPointF(0.67, 0.6))
     return QIcon(_pm(size, d))
+
+
+PIPS = {"W": ("#F8F4D6", "#7A6F3A"), "U": ("#BCD8F0", "#1D4F7C"), "B": ("#B9AEB0", "#2B2326"),
+        "R": ("#F2A98B", "#8A2A10"), "G": ("#A8D3A0", "#1F5A2B"), "C": ("#D6D6DA", "#55555C")}
+
+
+def pip_pixmap(letter: str, size: int = 22) -> QPixmap:
+    """A round colour pip (W U B R G or C) like the mana symbols on Scryfall."""
+    fill, ink = PIPS.get(letter, PIPS["C"])
+
+    def d(p, n):
+        p.setPen(QPen(QColor(ink), 1.4 / n))
+        p.setBrush(QColor(fill))
+        p.drawEllipse(QPointF(0.5, 0.5), 0.45, 0.45)
+        p.setPen(QColor(ink))
+        f = QFont("Lato")
+        f.setBold(True)
+        f.setPixelSize(max(int(n * 0.5), 6))
+        p.setFont(f)
+        p.save()
+        p.scale(1 / n, 1 / n)
+        p.drawText(QRectF(0, 0, n, n), Qt.AlignCenter, letter)
+        p.restore()
+    return _pm(size, d)
 
 
 def app_icon(bg: str = "#4B2A8F", fg: str = "#FFFFFF", size: int = 64) -> QIcon:

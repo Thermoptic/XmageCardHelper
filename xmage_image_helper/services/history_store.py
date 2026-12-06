@@ -30,12 +30,25 @@ class HistoryStore:
         tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def add(self, name: str, deck_path: Optional[str], text: str, images: int, cards: int, failed: int = 0) -> dict:
+    def add(self, name: str, deck_path: Optional[str], text: str, images: int, cards: int, failed: int = 0,
+            colors: str = "") -> dict:
         entry = {"id": uuid.uuid4().hex, "name": name, "path": deck_path or "", "text": text,
                  "date": datetime.now().isoformat(timespec="seconds"), "images": images, "cards": cards,
-                 "failed": failed}
+                 "failed": failed, "colors": colors}
         self._save(([entry] + self.load())[:MAX_ENTRIES])
         return entry
+
+    def set_colors(self, deck_path: Optional[str], text: str, colors: str) -> bool:
+        """Fill in the colours of the newest entry for this deck (same file, or same pasted text)."""
+        items = self.load()
+        for e in items:
+            if (deck_path and e.get("path") == deck_path) or (not deck_path and not e.get("path") and e.get("text") == text):
+                if e.get("colors") != colors:
+                    e["colors"] = colors
+                    self._save(items)
+                    return True
+                return False
+        return False
 
     def remove(self, entry_id: str) -> None:
         self._save([d for d in self.load() if d["id"] != entry_id])

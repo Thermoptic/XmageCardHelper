@@ -13,6 +13,7 @@ from ..services import deck_scanner as ds
 from ..services.deck_parser import parse_deck_text
 from ..services.xmage_directory import validate_images_dir
 from . import colors as C
+from ..services import deck_colors as ds_colors
 from .theme import confirm, notify, styled_menu
 
 def status_colors() -> dict:
@@ -35,6 +36,7 @@ class DeckPanel(QFrame):
         self.setObjectName("colDeck")
         self.main = main
         self.items: list = []
+        self.colors = ""   # commander colour identity of the loaded deck
         self.source_path = None   # the .dck file the text came from (None for a pasted list)
         self._loading = False
 
@@ -264,12 +266,30 @@ class DeckPanel(QFrame):
             self.b_scan.setEnabled(True)
             self.items = items
             self.fill()
+            self._find_colors()
 
         def fail(e):
             self.progress.setVisible(False)
             self.b_scan.setEnabled(True)
             self.summary.setText(span(f"Scan failed: {e}", C.BAD))
         m.run(work, done, fail, on_progress=lambda i, n, msg: self.summary.setText(span(msg, C.MUTED)))
+
+    def _find_colors(self):
+        """Look up the commander's colour identity in the background and store it in the history."""
+        m = self.main
+        items, self.colors = list(self.items), ""
+        path = str(self.source_path) if self.source_path else None
+        text = self.text.toPlainText()
+        if not ds_colors.commander_items(items):
+            return
+
+        def done(colors):
+            if text != self.text.toPlainText():
+                return
+            self.colors = colors
+            if colors and m.history.set_colors(path, text, colors) and m.stack.currentWidget() is m.history_page:
+                m.history_page.refresh()
+        m.run(lambda: ds_colors.commander_colors(items, m.client), done, lambda e: None)
 
     def fill(self):
         self.table.setRowCount(len(self.items))
@@ -345,7 +365,7 @@ class DeckPanel(QFrame):
             if res["saved"] or res["failed"]:
                 name = self.source_path.stem if self.source_path else "Pasted list"
                 m.history.add(name, str(self.source_path) if self.source_path else None,
-                              self.text.toPlainText(), len(res["saved"]), len(self.items), len(res["failed"]))
+                              self.text.toPlainText(), len(res["saved"]), len(self.items), len(res["failed"]), self.colors)
 
         def fail(e):
             self.progress.setVisible(False)

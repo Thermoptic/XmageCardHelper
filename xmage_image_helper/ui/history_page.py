@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderVi
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..services.history_store import HistoryStore
+from .icons import pip_pixmap
 from .theme import confirm, styled_menu
 
 
@@ -29,8 +30,8 @@ class HistoryPage(QFrame):
         hint.setTextFormat(Qt.RichText)
         hint.setObjectName("muted")
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["DECK", "DATE", "IMAGES", "CARDS", ""])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["DECK", "COLORS", "DATE", "IMAGES", "CARDS", ""])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -44,10 +45,13 @@ class HistoryPage(QFrame):
         h.setHighlightSections(False)
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         h.setSectionResizeMode(0, QHeaderView.Stretch)
-        for i in (1, 2, 3):
+        h.setMinimumSectionSize(40)
+        for i in (2, 3, 4):
             h.setSectionResizeMode(i, QHeaderView.ResizeToContents)
-        h.setSectionResizeMode(4, QHeaderView.Fixed)
-        self.table.setColumnWidth(4, 110)
+        h.setSectionResizeMode(1, QHeaderView.Fixed)
+        h.setSectionResizeMode(5, QHeaderView.Fixed)
+        self.table.setColumnWidth(1, 5 * 20 + 10)
+        self.table.setColumnWidth(5, 100)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.context_menu)
         self.table.cellDoubleClicked.connect(lambda r, c: self.check(r))
@@ -79,7 +83,7 @@ class HistoryPage(QFrame):
         self.table.setRowCount(len(self.entries))
         for r, e in enumerate(self.entries):
             try:
-                when = datetime.fromisoformat(e.get("date", "")).strftime("%Y-%m-%d  %H:%M")
+                when = datetime.fromisoformat(e.get("date", "")).strftime("%Y-%m-%d %H:%M")
             except ValueError:
                 when = e.get("date", "")
             failed = e.get("failed", 0)
@@ -88,26 +92,43 @@ class HistoryPage(QFrame):
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
                 it.setToolTip(e.get("path") or "Pasted list")
-                self.table.setItem(r, c, it)
-            self.table.setItem(r, 4, QTableWidgetItem(""))
+                self.table.setItem(r, c if c == 0 else c + 1, it)
+            self.table.setItem(r, 1, QTableWidgetItem(""))
+            self.table.setItem(r, 5, QTableWidgetItem(""))
+            self.table.setCellWidget(r, 1, self._pips(e.get("colors", "")))
             b = QPushButton("Check")
             b.setObjectName("primary")
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip("Load this deck again and scan it for missing artwork")
-            b.setFixedSize(86, 32)
+            b.setFixedSize(76, 32)
             b.clicked.connect(lambda _=False, row=r: self.check(row))
             holder = QWidget()
             hl = QHBoxLayout(holder)
-            hl.setContentsMargins(0, 0, 14, 0)
+            hl.setContentsMargins(0, 0, 8, 0)
             hl.addStretch()
             hl.addWidget(b, 0, Qt.AlignVCenter)
-            self.table.setCellWidget(r, 4, holder)
+            self.table.setCellWidget(r, 5, holder)
         has = bool(self.entries)
         self.table.setVisible(has)
         self.empty.setVisible(not has)
         self.btn_clear.setEnabled(has)
         n = len(self.entries)
         self.count.setText(f"{n} download{'s' if n != 1 else ''} logged" if has else "")
+
+    @staticmethod
+    def _pips(colors: str) -> QWidget:
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(4, 0, 0, 0)
+        lay.setSpacing(2)
+        for ch in colors:
+            lbl = QLabel()
+            lbl.setPixmap(pip_pixmap(ch, 18))
+            lbl.setToolTip({"W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green", "C": "Colourless"}.get(ch, ch))
+            lay.addWidget(lbl)
+        lay.addStretch()
+        return w
 
     def check(self, row: int):
         if 0 <= row < len(self.entries):

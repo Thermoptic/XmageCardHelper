@@ -232,3 +232,14 @@ def test_history_store(tmp_path):
     assert [i["id"] for i in h.load()] == [b["id"]]
     h.clear()
     assert h.load() == []
+
+
+def test_commander_colors():
+    from types import SimpleNamespace as N
+    from xmage_image_helper.services import deck_colors as dc
+    class Fake:
+        def collection(self, ids):
+            return [{"color_identity": ["R", "W"]}], []
+    items = [N(sideboard=False, name="Sol Ring", printing=None), N(sideboard=True, name="Bre", printing=N(id="x"))]
+    assert dc.commander_colors(items, Fake()) == "WR"
+    assert dc.commander_colors(items[:1], Fake()) == ""
