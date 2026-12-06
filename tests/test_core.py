@@ -1,0 +1,199 @@
+import os
+from pathlib import Path
+
+import pytest
+
+from xmage_image_helper.domain.models import Face, ImagePlan, Printing
+from xmage_image_helper.services import image_downloader as dl
+from xmage_image_helper.services.image_validator import jpeg_size, validate_jpeg_bytes
+from xmage_image_helper.services.scryfall_url import parse_scryfall_card_url
+from xmage_image_helper.services.xmage_directory import decode_java_pref, validate_images_dir
+from xmage_image_helper.services.xmage_naming import (XMageCard, collector_as_file_name, fix_set_folder,
+                                                       image_file_name, plan_for_printing,
+                                                       prepare_card_name_for_file, scryfall_to_xmage_number)
+
+
+def make_jpeg(w=300, h=400, size=8000):
+    sof = b"\xff\xc0\x00\x11\x08" + h.to_bytes(2, "big") + w.to_bytes(2, "big") + b"\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01"
+    body = b"\xff\xd8\xff\xe0\x00\x04\x00\x00" + sof + b"\x00" * size
+    return body + b"\xff\xd9"
+
+
+# --- URL parsing ---------------------------------------------------------
+@pytest.mark.parametrize("url,exp", [
+    ("https://scryfall.com/card/blb/49/eluge-the-shoreless-sea", ("blb", "49")),
+    ("https://scryfall.com/card/blb/49", ("blb", "49")),
+    ("https://scryfall.com/card/blb/49/", ("blb", "49")),
+    ("https://www.scryfall.com/card/BLB/49/x?utm_source=a#frag", ("blb", "49")),
+    ("scryfall.com/card/a25/270%E2%98%85/x", ("a25", "270\u2605")),
+    ("https://scryfall.com/card/mh2/1%2F2", None),
+    ("https://evil.com/card/blb/49", None),
+    ("https://scryfall.com.evil.com/card/blb/49", None),
+    ("https://scryfall.com/sets/blb", None),
+    ("ftp://scryfall.com/card/blb/49", None),
+])
+def test_url(url, exp):
+    assert parse_scryfall_card_url(url) == exp
+
+
+# --- naming (cases verified against XMage source + DB + ZIP contents) --------
+def test_name_rules():
+    assert prepare_card_name_for_file("Assure // Assemble") == "Assure - Assemble"
+    assert prepare_card_name_for_file('A: B? "C" <D> |E| \\F/') == "A B C D E F"
+    assert collector_as_file_name("347*") == "347star"
+    assert collector_as_file_name("270\u2605") == "270star"
+    assert fix_set_folder("con") == "COX" and fix_set_folder("zen") == "ZEN"
+    assert scryfall_to_xmage_number("270\u2605") == "270*"
+    assert scryfall_to_xmage_number("12\u2020") == "12+"
+    assert scryfall_to_xmage_number("1\u03a6") == "1Ph"
+    assert image_file_name("Forest", "246a", True) == "Forest.246a.full.jpg"
+    assert image_file_name("Swords to Plowshares", "40", False) == "Swords to Plowshares.full.jpg"
+
+
+def printing(layout, names, set_code="isd", num="51"):
+    return Printing("id", "o", names[0], set_code, "S", num, "A", "2020-01-01", layout, "", "", "", "en",
+                    tuple(Face(n, {"large": "https://cards.scryfall.io/x.jpg"}) for n in names))
+
+
+def test_plan_transform(tmp_path):
+    rows = [XMageCard("Delver of Secrets", "ISD", "51", False, second_side_name="Insectile Aberration"),
+            XMageCard("Insectile Aberration", "ISD", "51", False, night_card=True)]
+    plan = plan_for_printing(tmp_path, printing("transform", ["Delver of Secrets", "Insectile Aberration"]), rows)
+    assert plan.supported
+    assert [f.path.relative_to(tmp_path).as_posix() for f in plan.files] == [
+        "ISD/Delver of Secrets.full.jpg", "ISD/Insectile Aberration.full.jpg"]
+
+
+def test_plan_mdfc_uses_front_number(tmp_path):
+    rows = [XMageCard("Valakut Awakening", "ZNR", "174", True, second_side_name="Valakut Stoneforge")]
+    plan = plan_for_printing(tmp_path, printing("modal_dfc", ["Valakut Awakening", "Valakut Stoneforge"], "znr", "174"), rows)
+    assert [f.path.name for f in plan.files] == ["Valakut Awakening.174.full.jpg", "Valakut Stoneforge.174.full.jpg"]
+
+
+def test_plan_split(tmp_path):
+    rows = [XMageCard("Assure // Assemble", "GRN", "221", False)]
+    plan = plan_for_printing(tmp_path, printing("split", ["Assure // Assemble"], "grn", "221"), rows)
+    assert [f.path.name for f in plan.files] == ["Assure - Assemble.full.jpg"]
+
+
+def test_plan_refusals(tmp_path):
+    assert not plan_for_printing(tmp_path, printing("flip", ["X"]), [XMageCard("X", "ISD", "51", False)]).supported
+    assert not plan_for_printing(tmp_path, printing("normal", ["X"]), []).supported
+    # face count mismatch -> refuse instead of guessing
+    rows = [XMageCard("A", "ISD", "51", False, second_side_name="B")]
+    assert not plan_for_printing(tmp_path, printing("normal", ["A"]), rows).supported
+
+
+def test_con_folder(tmp_path):
+    rows = [XMageCard("Ajani", "CON", "1", False)]
+    plan = plan_for_printing(tmp_path, printing("normal", ["Ajani"], "con", "1"), rows)
+    assert plan.files[0].path.parent.name == "COX"
+
+
+# --- validator ------------------------------------------------------------
+def test_validator():
+    assert validate_jpeg_bytes(make_jpeg()) is None
+    assert jpeg_size(make_jpeg(300, 400)) == (300, 400)
+    assert "HTML" in validate_jpeg_bytes(b"<!DOCTYPE html><html>" + b"x" * 9000)
+    assert "empty" in validate_jpeg_bytes(b"")
+    assert "small" in validate_jpeg_bytes(make_jpeg(size=100))
+    assert "truncated" in validate_jpeg_bytes(make_jpeg()[:-2] + b"\x00\x00")
+    assert "signature" in validate_jpeg_bytes(b"\x89PNG" + b"x" * 9000)
+
+
+# --- directory ---------------------------------------------------------------
+def test_decode_java_pref():
+    assert decode_java_pref("/E:///Games///Xmage//xmage//mage-client//plugins//images") == \
+        "E:/Games/Xmage/xmage/mage-client/plugins/images"
+
+
+def test_validate_dir(tmp_path):
+    d = tmp_path / "images"
+    d.mkdir()
+    st = validate_images_dir(d)
+    assert st.ok and st.empty and not list(d.iterdir())  # probe removed
+    (d / "keep.txt").write_text("x")
+    assert validate_images_dir(d).ok and (d / "keep.txt").read_text() == "x"
+    assert not validate_images_dir(tmp_path / "missing").ok
+    assert not validate_images_dir(d / "keep.txt").ok
+    parent = tmp_path / "Mage"
+    (parent / "images").mkdir(parents=True)
+    assert not validate_images_dir(parent).ok
+
+
+# --- downloader --------------------------------------------------------------
+class FakeClient:
+    def __init__(self, data):
+        self.data, self.calls = data, 0
+
+    def download_image(self, url, progress=None):
+        self.calls += 1
+        return self.data
+
+
+def plan_one(tmp_path):
+    from xmage_image_helper.domain.models import PlannedFile
+    p = printing("normal", ["Card"])
+    plan = ImagePlan(files=[PlannedFile(tmp_path / "SET" / "Card.full.jpg", "Card", 0)])
+    dl.refresh_status(plan, p, "large")
+    return plan
+
+
+def test_download_new(tmp_path):
+    plan = plan_one(tmp_path)
+    c = FakeClient(make_jpeg())
+    res = dl.install_plan(plan, tmp_path, c)
+    assert res.saved and not res.failed
+    assert (tmp_path / "SET" / "Card.full.jpg").read_bytes() == make_jpeg()
+    assert not list((tmp_path / "downloading").glob("*"))  # temp cleaned
+    assert not list(tmp_path.rglob("*.zip"))
+
+
+def test_existing_valid_not_redownloaded(tmp_path):
+    (tmp_path / "SET").mkdir()
+    (tmp_path / "SET" / "Card.full.jpg").write_bytes(make_jpeg(size=9000))
+    plan = plan_one(tmp_path)
+    assert plan.files[0].status == "valid"
+    c = FakeClient(make_jpeg())
+    res = dl.install_plan(plan, tmp_path, c)
+    assert res.existing and c.calls == 0
+    assert (tmp_path / "SET" / "Card.full.jpg").read_bytes() == make_jpeg(size=9000)
+
+
+def test_invalid_needs_consent(tmp_path):
+    (tmp_path / "SET").mkdir()
+    bad = tmp_path / "SET" / "Card.full.jpg"
+    bad.write_bytes(b"<html>oops</html>")
+    plan = plan_one(tmp_path)
+    assert plan.files[0].status == "invalid"
+    c = FakeClient(make_jpeg())
+    res = dl.install_plan(plan, tmp_path, c)
+    assert res.skipped_invalid and bad.read_bytes() == b"<html>oops</html>" and c.calls == 0
+    plan = plan_one(tmp_path)
+    res = dl.install_plan(plan, tmp_path, c, replace_invalid=True)
+    assert res.saved and bad.read_bytes() == make_jpeg()
+
+
+def test_bad_download_leaves_nothing(tmp_path):
+    plan = plan_one(tmp_path)
+    res = dl.install_plan(plan, tmp_path, FakeClient(b"<!DOCTYPE html>" + b"x" * 9000))
+    assert res.failed and not (tmp_path / "SET" / "Card.full.jpg").exists()
+    assert not list((tmp_path / "downloading").glob("*"))
+
+
+def test_prepare_single_file(tmp_path):
+    rows = [XMageCard("Encouraging Aviator", "SOS", "46", False)]
+    p = printing("prepare", ["Encouraging Aviator"], "sos", "46")
+    plan = plan_for_printing(tmp_path, p, rows)
+    assert [f.path.name for f in plan.files] == ["Encouraging Aviator.full.jpg"]
+
+
+def test_deck_parser():
+    from xmage_image_helper.services.deck_parser import parse_deck_text
+    e = parse_deck_text("NAME:x\n1 [ZNR:316] Archpriest of Iona\nSB: 2 [FRF:90] Alesha, Who Smiles at Death\n"
+                        "LAYOUT SIDEBOARD:(0,0)(NONE,false,50)|\n4 Lightning Bolt\n2x Sol Ring\nCounterspell\n"
+                        "1 Island (M21) 270\n")
+    assert [(x.qty, x.name, x.set_code, x.number, x.sideboard) for x in e] == [
+        (1, "Archpriest of Iona", "ZNR", "316", False), (2, "Alesha, Who Smiles at Death", "FRF", "90", True),
+        (4, "Lightning Bolt", None, None, False), (2, "Sol Ring", None, None, False),
+        (1, "Counterspell", None, None, False), (1, "Island", "M21", "270", False)]

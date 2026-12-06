@@ -1,0 +1,97 @@
+"""Hand-drawn vector icons (no icon font needed) + the app icon."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+S = 2  # render at 2x for crisp edges
+
+
+def _pm(size: int, draw) -> QPixmap:
+    pm = QPixmap(size * S, size * S)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(size * S, size * S)  # draw in 0..1 space
+    draw(p, size)
+    p.end()
+    pm.setDevicePixelRatio(S)
+    return pm
+
+
+def _pen(color: str, size: int, w: float = 1.7) -> QPen:
+    pen = QPen(QColor(color), w / size)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    return pen
+
+
+def deck_icon(color: str, size: int = 18) -> QIcon:
+    def d(p, n):
+        p.setPen(_pen(color, n))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(0.36, 0.10, 0.50, 0.64), 0.08, 0.08)
+        p.setBrush(QColor(color).lighter(100))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(0.14, 0.26, 0.50, 0.64), 0.08, 0.08)
+        p.drawLine(QPointF(0.24, 0.46), QPointF(0.54, 0.46))
+        p.drawLine(QPointF(0.24, 0.60), QPointF(0.54, 0.60))
+    return QIcon(_pm(size, d))
+
+
+def card_icon(color: str, size: int = 18) -> QIcon:
+    def d(p, n):
+        p.setPen(_pen(color, n))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(0.22, 0.08, 0.56, 0.84), 0.09, 0.09)
+        p.drawRect(QRectF(0.33, 0.20, 0.34, 0.30))
+        p.drawLine(QPointF(0.33, 0.62), QPointF(0.67, 0.62))
+        p.drawLine(QPointF(0.33, 0.74), QPointF(0.55, 0.74))
+    return QIcon(_pm(size, d))
+
+
+def gear_icon(color: str, size: int = 18) -> QIcon:
+    import math
+
+    def d(p, n):
+        p.setPen(_pen(color, n))
+        p.setBrush(Qt.NoBrush)
+        c = QPointF(0.5, 0.5)
+        for i in range(8):
+            a = math.radians(i * 45)
+            p.drawLine(QPointF(c.x() + 0.30 * math.cos(a), c.y() + 0.30 * math.sin(a)),
+                       QPointF(c.x() + 0.43 * math.cos(a), c.y() + 0.43 * math.sin(a)))
+        p.drawEllipse(c, 0.25, 0.25)
+        p.drawEllipse(c, 0.09, 0.09)
+    return QIcon(_pm(size, d))
+
+
+def app_icon(bg: str = "#4B2A8F", fg: str = "#FFFFFF", size: int = 64) -> QIcon:
+    """Rounded square with a card and a download arrow."""
+    def d(p, n):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(bg))
+        p.drawRoundedRect(QRectF(0.02, 0.02, 0.96, 0.96), 0.2, 0.2)
+        p.setBrush(QColor(fg))
+        p.drawRoundedRect(QRectF(0.27, 0.15, 0.46, 0.66), 0.06, 0.06)
+        p.setPen(_pen(bg, n, w=n * 0.075))
+        p.drawLine(QPointF(0.5, 0.32), QPointF(0.5, 0.60))
+        p.drawLine(QPointF(0.39, 0.50), QPointF(0.5, 0.62))
+        p.drawLine(QPointF(0.61, 0.50), QPointF(0.5, 0.62))
+    return QIcon(_pm(size, d))
+
+
+def write_check_png(path: Path, color: str = "#FFFFFF") -> Path:
+    """Tick mark used inside checked checkboxes (QSS needs an image file)."""
+    def d(p, n):
+        p.setPen(_pen(color, n, w=2.4))
+        path_ = QPainterPath()
+        path_.moveTo(0.22, 0.52)
+        path_.lineTo(0.43, 0.72)
+        path_.lineTo(0.78, 0.30)
+        p.drawPath(path_)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _pm(16, d).save(str(path), "PNG")
+    return path

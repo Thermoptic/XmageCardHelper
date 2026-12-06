@@ -1,0 +1,44 @@
+"""Persistent settings (JSON in %LOCALAPPDATA%\\XMageImageHelper)."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Optional
+
+from .paths import app_data_dir
+
+
+@dataclass
+class Settings:
+    images_dir: str = ""
+    client_dir: str = ""     # XMage client folder (contains db/ and lib/); derived when possible
+    quality: str = "large"   # large | normal
+    hide_unavailable: bool = True
+    theme: str = "light"     # light | dark
+    accent: str = "Purple"   # a key of ui.colors.ACCENTS
+
+
+class SettingsStore:
+    def __init__(self, path: Optional[Path] = None):
+        self.path = path or (app_data_dir() / "settings.json")
+
+    def load(self) -> Settings:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            known = {k: v for k, v in raw.items() if k in Settings.__dataclass_fields__}
+            s = Settings(**known)
+        except (OSError, ValueError, TypeError):
+            s = Settings()
+        if s.quality not in ("large", "normal"):
+            s.quality = "large"
+        if s.theme not in ("light", "dark"):
+            s.theme = "light"
+        return s
+
+    def save(self, s: Settings) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(s), indent=2), encoding="utf-8")
+        os.replace(tmp, self.path)
