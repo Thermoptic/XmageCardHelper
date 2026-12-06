@@ -119,6 +119,12 @@ def _cache_key(db: Path) -> str:
     return _path_key(db) + "-" + hashlib.sha1(f"{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:10]
 
 
+def _tmp_root() -> str:
+    d = app_data_dir() / "tmp"
+    d.mkdir(parents=True, exist_ok=True)
+    return str(d)
+
+
 def export_cards(client_dir: Path, progress: Callable[[str], None] = lambda m: None) -> Path:
     """Return a CSV of the card table (cached)."""
     problems = check_client_dir(client_dir)
@@ -132,7 +138,7 @@ def export_cards(client_dir: Path, progress: Callable[[str], None] = lambda m: N
         return out
 
     java, jar = find_java(client_dir), find_h2_jar(client_dir)
-    with tempfile.TemporaryDirectory(prefix="xih-db-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="xih-db-", dir=_tmp_root()) as tmp:
         tmpd = Path(tmp)
         progress("Copying XMage card database (read-only copy)…")
         try:

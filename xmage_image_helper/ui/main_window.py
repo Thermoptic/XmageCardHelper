@@ -7,16 +7,18 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QSize, QObject, QPoint, QRectF, Qt, QThreadPool, Signal
+from PySide6.QtCore import QByteArray, QEvent, QSize, QObject, QPoint, QRectF, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QSplitter, QInputDialog,
                                QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                               QSizePolicy, QTextEdit, QToolButton, QVBoxLayout, QWidget)
+                               QSizePolicy, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
 from ..config.settings_store import Settings, SettingsStore
 from ..domain.models import ImagePlan, Printing
 from ..services import image_downloader as dl
+from ..config.paths import app_data_dir
 from ..services import xmage_card_db
+from ..services.history_store import HistoryStore
 from ..services.printing_resolver import AmbiguousName, InvalidInput, PrintingResolver, Resolution
 from ..services.scryfall_client import ScryfallClient, ScryfallError
 from ..services.xmage_directory import validate_images_dir, zip_mode_warning
@@ -24,9 +26,10 @@ from ..services.xmage_naming import plan_for_printing, scryfall_to_xmage_number
 from ..workers.worker import Worker
 from . import colors as C
 from .deck_panel import DeckPanel
-from .settings_dialog import SettingsDialog
-from .theme import _asset, apply_theme
-from .icons import card_icon, deck_icon, gear_icon
+from .history_page import HistoryPage
+from .settings_page import SettingsPage
+from .theme import _asset, apply_theme, confirm
+from .icons import card_icon, clock_icon, deck_icon, gear_icon
 from .titlebar import TitleBar
 
 log = logging.getLogger(__name__)
@@ -45,6 +48,7 @@ class MainWindow(QMainWindow):
     def __init__(self, store: SettingsStore, settings: Settings):
         super().__init__()
         self.store, self.settings = store, settings
+        self.history = HistoryStore(app_data_dir() / "history.json")
         self.client = ScryfallClient()
         self.resolver = PrintingResolver(self.client)
         self.pool = QThreadPool.globalInstance()
@@ -68,6 +72,7 @@ class MainWindow(QMainWindow):
         self.resize(1500, 960)
         self.setMinimumSize(1120, 760)
         self._build()
+        self._restore_window()
         QApplication.instance().installEventFilter(self)
         self.refresh_dir_status()
         self.start_indexing()
@@ -88,11 +93,23 @@ class MainWindow(QMainWindow):
         row.addWidget(self._build_sidebar())
 
         split = QSplitter(Qt.Horizontal)
+        self.split = split
         split.setChildrenCollapsible(False)
         split.setHandleWidth(1)
         self.deck_panel = DeckPanel(self)
         self.deck_panel.setMinimumWidth(460)
-        split.addWidget(self.deck_panel)
+        self.settings_page = SettingsPage(Settings(**self.settings.__dict__))
+        self.settings_page.theme_preview.connect(self.set_theme)
+        self.settings_page.saved.connect(self.settings_saved)
+        self.settings_page.closed.connect(lambda: self.show_page("deck"))
+        self.stack = QStackedWidget()
+        self.stack.setMinimumWidth(460)
+        self.stack.addWidget(self.deck_panel)
+        self.history_page = HistoryPage(self.history)
+        self.history_page.check_requested.connect(self.check_deck)
+        self.stack.addWidget(self.history_page)
+        self.stack.addWidget(self.settings_page)
+        split.addWidget(self.stack)
         split.addWidget(self._build_card_panel())
         split.setStretchFactor(0, 5)
         split.setStretchFactor(1, 6)
@@ -130,22 +147,23 @@ class MainWindow(QMainWindow):
         group = QButtonGroup(self)
         group.setExclusive(True)
         self.nav = {}
-        for key, text in (("deck", "Deck"), ("card", "Single card")):
+
+        def nav_button(key: str, text: str, checkable: bool) -> QPushButton:
             b = QPushButton(text)
             b.setObjectName("nav")
-            b.setCheckable(True)
+            b.setCheckable(checkable)
             b.setCursor(Qt.PointingHandCursor)
-            group.addButton(b)
+            if checkable:
+                group.addButton(b)
             self.nav[key] = b
             v.addWidget(b)
+            return b
+        nav_button("deck", "Deck", True).clicked.connect(lambda: self.show_page("deck"))
+        nav_button("card", "Single card", False).clicked.connect(lambda: self.input.setFocus())
+        nav_button("history", "History", True).clicked.connect(lambda: self.show_page("history"))
+        nav_button("settings", "Settings", True).clicked.connect(lambda: self.show_page("settings"))
+        self.btn_settings = self.nav["settings"]
         self.nav["deck"].setChecked(True)
-        self.nav["deck"].clicked.connect(lambda: self.deck_panel.text.setFocus())
-        self.nav["card"].clicked.connect(lambda: self.input.setFocus())
-        self.btn_settings = QPushButton("Settings")
-        self.btn_settings.setObjectName("nav")
-        self.btn_settings.setCursor(Qt.PointingHandCursor)
-        self.btn_settings.clicked.connect(self.open_settings)
-        v.addWidget(self.btn_settings)
         self._set_nav_icons()
         v.addSpacing(26)
         s2 = QLabel("STATUS")
@@ -165,8 +183,9 @@ class MainWindow(QMainWindow):
         col = C.ACCENT_TEXT
         self.nav["deck"].setIcon(deck_icon(col, 20))
         self.nav["card"].setIcon(card_icon(col, 20))
-        self.btn_settings.setIcon(gear_icon(col, 20))
-        for b in (*self.nav.values(), self.btn_settings):
+        self.nav["settings"].setIcon(gear_icon(col, 20))
+        self.nav["history"].setIcon(clock_icon(col, 20))
+        for b in self.nav.values():
             b.setIconSize(QSize(20, 20))
 
     def _build_card_panel(self) -> QFrame:
@@ -395,23 +414,69 @@ class MainWindow(QMainWindow):
         self.deck_panel.restyle()
         self.show_current()
 
-    def open_settings(self):
-        orig = (self.settings.theme, self.settings.accent)
-        dlg = SettingsDialog(Settings(**self.settings.__dict__), self, on_theme=self.set_theme)
-        accepted = dlg.exec()
-        if not accepted:
-            self.set_theme(*orig)
-        if accepted:
-            old = (self.settings.images_dir, self.settings.client_dir, self.settings.hide_unavailable)
-            dlg.apply_to(self.settings)
+    def _restore_window(self):
+        g = self.settings.window_geometry
+        if g:
+            self.restoreGeometry(QByteArray.fromBase64(g.encode("ascii")))
+        sizes = self.settings.splitter_sizes
+        if len(sizes) == 2 and all(isinstance(x, int) and x > 0 for x in sizes):
+            self.split.setSizes(sizes)
+
+    def closeEvent(self, e):
+        try:
+            self.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
+            self.settings.splitter_sizes = [int(x) for x in self.split.sizes()]
             self.store.save(self.settings)
-            self.refresh_dir_status()
-            if old[1] != self.settings.client_dir or not self.index:
-                self.start_indexing()
-            if self.resolution:
-                self.rebuild_visible(keep_id=self.current_printing().id)
-            self._plans.clear()
-            self.show_current()
+        except Exception:  # noqa: BLE001 - never block closing
+            log.exception("could not save window state")
+        super().closeEvent(e)
+
+    def show_page(self, key: str):
+        """Swap the middle column between Deck, History and Settings."""
+        if self.stack.currentWidget() is self.settings_page and key != "settings":
+            self.set_theme(self.settings.theme, self.settings.accent)  # leaving Settings unsaved = discard
+        if key == "settings":
+            self.settings_page.load(self.settings)
+            self.stack.setCurrentWidget(self.settings_page)
+        elif key == "history":
+            self.history_page.refresh()
+            self.stack.setCurrentWidget(self.history_page)
+        else:
+            key = "deck"
+            self.stack.setCurrentWidget(self.deck_panel)
+        self.nav[key].setChecked(True)
+
+    def check_deck(self, entry: dict):
+        """History > Check: load the deck again (fresh from its file if it still exists) and scan it."""
+        from pathlib import Path as _P
+        path = _P(entry["path"]) if entry.get("path") else None
+        text = entry.get("text", "")
+        if path and path.is_file():
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
+        else:
+            path = None
+        self.show_page("deck")
+        self.deck_panel.load_deck(text, path)
+
+    def open_settings(self):
+        self.show_page("settings")
+
+    def settings_saved(self, new: Settings):
+        old_client = self.settings.client_dir
+        for k in ("images_dir", "client_dir", "quality", "hide_unavailable", "theme", "accent"):
+            setattr(self.settings, k, getattr(new, k))
+        self.store.save(self.settings)
+        self.refresh_dir_status()
+        if old_client != self.settings.client_dir or not self.index:
+            self.start_indexing()
+        if self.resolution:
+            self.rebuild_visible(keep_id=self.current_printing().id)
+        self._plans.clear()
+        self.show_current()
+        self.say("Settings saved.", C.OK)
 
     # ----------------------------------------------------------- search
     def find_card(self):
@@ -660,11 +725,10 @@ class MainWindow(QMainWindow):
         replace = False
         broken = [f for f in plan.files if f.status == "invalid" and f.path.exists()]
         if broken:
-            r = QMessageBox.question(
+            replace = confirm(
                 self, "Replace broken file?",
                 "These existing files are not valid images:\n\n" + "\n".join(str(f.path) for f in broken) +
                 "\n\nReplace them with a fresh download?")
-            replace = r == QMessageBox.Yes
         todo = [f for f in plan.files if f.status == "missing" or (replace and f.status == "invalid")]
         if not todo:
             self.say("Nothing to download.", C.WARN)

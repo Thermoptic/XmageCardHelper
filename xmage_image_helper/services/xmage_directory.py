@@ -57,6 +57,57 @@ def read_xmage_prefs() -> XMagePrefs:
     return prefs
 
 
+ZIP_VALUE = "card/Images/Save/To/Zip"  # Java prefs name of XMage's 'Save images to zip files' (cardImagesSaveToZip)
+
+
+def xmage_running() -> Optional[bool]:
+    """True if a Java process whose command line mentions 'mage' is running; None if that cannot be checked."""
+    import subprocess
+    cmd = ("(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^javaw?[.]exe$' -and "
+           "$_.CommandLine -match 'mage' } | Measure-Object).Count")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
+                           text=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return int(r.stdout.strip() or "0") > 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def set_zip_mode(on: bool, key_path: str = PREFS_KEY) -> tuple:
+    """Set XMage's 'Store images in zip files' in the registry. Returns (ok, message).
+
+    Only that one value is written; XMage must be closed (it keeps its settings in memory and rewrites them).
+    """
+    try:
+        import winreg
+    except ImportError:
+        return False, "Only supported on Windows."
+    want, word = ("true", "on") if on else ("false", "off")
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            try:
+                old, typ = winreg.QueryValueEx(k, ZIP_VALUE)
+            except OSError:
+                old, typ = None, winreg.REG_SZ
+            if str(old).lower() == want:
+                return True, f"ZIP mode was already {word}."
+            winreg.SetValueEx(k, ZIP_VALUE, 0, typ, want)
+            now = str(winreg.QueryValueEx(k, ZIP_VALUE)[0]).lower()
+    except OSError as e:
+        return False, f"Could not change XMage's settings: {e}"
+    if now != want:
+        return False, "The setting did not change."
+    return True, f"ZIP mode is now {word}. Start XMage again so it picks up the change."
+
+
+def disable_zip_mode(key_path: str = PREFS_KEY) -> tuple:
+    return set_zip_mode(False, key_path)
+
+
+def enable_zip_mode(key_path: str = PREFS_KEY) -> tuple:
+    return set_zip_mode(True, key_path)
+
+
 @dataclass
 class Candidate:
     path: Path
@@ -149,6 +200,6 @@ def zip_mode_warning(images_dir: Path, prefs: Optional[XMagePrefs] = None) -> Op
         same = False
     default_here = prefs.use_default is True and derive_client_dir(images_dir) is not None
     if same or default_here:
-        return ("XMage is set to 'Save images to zip files'. XMage ignores loose image files in that mode. "
-                "Disable it in XMage: Preferences \u2192 Images \u2192 untick 'Save to zip files'.")
+        return ("XMage is set to 'Store images in zip files'. XMage ignores loose image files in that mode. "
+                "Turn it off in Settings, or in XMage under Preferences, GUI Images.")
     return None

@@ -197,3 +197,38 @@ def test_deck_parser():
         (1, "Archpriest of Iona", "ZNR", "316", False), (2, "Alesha, Who Smiles at Death", "FRF", "90", True),
         (4, "Lightning Bolt", None, None, False), (2, "Sol Ring", None, None, False),
         (1, "Counterspell", None, None, False), (1, "Island", "M21", "270", False)]
+
+
+def test_disable_zip_mode_changes_only_that_value():
+    import winreg
+    from xmage_image_helper.services import xmage_directory as xd
+    key = r"Software\XMageImageHelperTest"
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+            winreg.SetValueEx(k, xd.ZIP_VALUE, 0, winreg.REG_SZ, "true")
+            winreg.SetValueEx(k, "other/Value", 0, winreg.REG_SZ, "keep")
+        ok, _ = xd.disable_zip_mode(key)
+        assert ok
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            assert winreg.QueryValueEx(k, xd.ZIP_VALUE)[0] == "false"
+            assert winreg.QueryValueEx(k, "other/Value")[0] == "keep"
+        assert xd.disable_zip_mode(key) == (True, "ZIP mode was already off.")
+        assert xd.enable_zip_mode(key)[0]
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            assert winreg.QueryValueEx(k, xd.ZIP_VALUE)[0] == "true"
+    finally:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+
+
+def test_history_store(tmp_path):
+    from xmage_image_helper.services.history_store import HistoryStore
+    h = HistoryStore(tmp_path / "history.json")
+    assert h.load() == []
+    a = h.add("Deck A", "C:/a.dck", "1 Sol Ring", 3, 10)
+    b = h.add("Pasted list", None, "1 Island", 0, 1, failed=1)
+    items = h.load()
+    assert [i["name"] for i in items][0] in ("Deck A", "Pasted list") and len(items) == 2
+    h.remove(a["id"])
+    assert [i["id"] for i in h.load()] == [b["id"]]
+    h.clear()
+    assert h.load() == []

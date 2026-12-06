@@ -4,3 +4,10 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+# portable run-time files (created next to main.py / the exe)
+settings.json
+app.log
+cache/
+theme/
+tmp/
+history.json

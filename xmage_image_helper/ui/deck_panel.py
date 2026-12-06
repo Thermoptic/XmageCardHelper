@@ -13,7 +13,7 @@ from ..services import deck_scanner as ds
 from ..services.deck_parser import parse_deck_text
 from ..services.xmage_directory import validate_images_dir
 from . import colors as C
-from .theme import styled_menu
+from .theme import confirm, notify, styled_menu
 
 def status_colors() -> dict:
     return {ds.HAVE: C.OK, ds.MISSING: C.WARN, ds.BROKEN: C.WARN, ds.UNSUPPORTED: C.BAD, ds.UNKNOWN: C.BAD}
@@ -35,6 +35,8 @@ class DeckPanel(QFrame):
         self.setObjectName("colDeck")
         self.main = main
         self.items: list = []
+        self.source_path = None   # the .dck file the text came from (None for a pasted list)
+        self._loading = False
 
         title = QLabel("DECK / LIST")
         title.setObjectName("section")
@@ -47,6 +49,7 @@ class DeckPanel(QFrame):
         b_open = QPushButton("Open .dck file…")
         self.b_scan = QPushButton("Scan")
         self.b_scan.setObjectName("primary")
+        self.text.textChanged.connect(self._text_edited)
         b_open.clicked.connect(self.open_file)
         self.b_scan.clicked.connect(self.scan)
 
@@ -200,6 +203,18 @@ class DeckPanel(QFrame):
             m.say(f"Download failed: {e}", C.BAD)
         m.run(work, done, fail, on_progress=lambda i, n, msg: None)
 
+    def _text_edited(self):
+        if not self._loading:
+            self.source_path = None
+
+    def load_deck(self, text: str, path=None):
+        """Put a deck list in the box and scan it."""
+        self._loading = True
+        self.text.setPlainText(text)
+        self._loading = False
+        self.source_path = path
+        self.scan()
+
     def restyle(self):
         if self.items:
             self.fill()
@@ -213,10 +228,9 @@ class DeckPanel(QFrame):
         try:
             data = Path(f).read_text(encoding="utf-8", errors="replace")
         except OSError as e:
-            QMessageBox.warning(self, "Cannot open file", str(e))
+            notify(self, "Cannot open file", str(e))
             return
-        self.text.setPlainText(data)
-        self.scan()
+        self.load_deck(data, Path(f))
 
     def _ready(self) -> bool:
         s = self.main.settings
@@ -299,8 +313,8 @@ class DeckPanel(QFrame):
         if not todo:
             return
         n_files = sum(len(it.files_to_get()) for it in todo)
-        if QMessageBox.question(self, "Download", f"Download {n_files} image file(s) for {len(todo)} cards into\n"
-                                f"{s.images_dir} ?") != QMessageBox.Yes:
+        if not confirm(self, "Download", f"Download {n_files} image file(s) for {len(todo)} cards into\n"
+                                f"{s.images_dir} ?"):
             return
         self.b_dl.setEnabled(False)
         self.b_scan.setEnabled(False)
@@ -328,6 +342,10 @@ class DeckPanel(QFrame):
                 msg += " " + span(f"{len(res['failed'])} failed: " + "; ".join(x for _, x in res["failed"][:5]), C.BAD)
             self.summary.setText(msg + "<br>" + self.summary.text())
             m.refresh_dir_status()
+            if res["saved"] or res["failed"]:
+                name = self.source_path.stem if self.source_path else "Pasted list"
+                m.history.add(name, str(self.source_path) if self.source_path else None,
+                              self.text.toPlainText(), len(res["saved"]), len(self.items), len(res["failed"]))
 
         def fail(e):
             self.progress.setVisible(False)

@@ -68,6 +68,16 @@ def gear_icon(color: str, size: int = 18) -> QIcon:
     return QIcon(_pm(size, d))
 
 
+def clock_icon(color: str, size: int = 18) -> QIcon:
+    def d(p, n):
+        p.setPen(_pen(color, n))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(0.5, 0.5), 0.38, 0.38)
+        p.drawLine(QPointF(0.5, 0.5), QPointF(0.5, 0.27))
+        p.drawLine(QPointF(0.5, 0.5), QPointF(0.67, 0.6))
+    return QIcon(_pm(size, d))
+
+
 def app_icon(bg: str = "#4B2A8F", fg: str = "#FFFFFF", size: int = 64) -> QIcon:
     """Rounded square with a card and a download arrow."""
     def d(p, n):

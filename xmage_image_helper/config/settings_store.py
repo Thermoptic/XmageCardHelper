@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +18,8 @@ class Settings:
     hide_unavailable: bool = True
     theme: str = "light"     # light | dark
     accent: str = "Purple"   # a key of ui.colors.ACCENTS
+    window_geometry: str = ""                          # base64 of QWidget.saveGeometry() (size, position, maximised)
+    splitter_sizes: list = field(default_factory=list)  # widths of the deck/Settings and card columns
 
 
 class SettingsStore:

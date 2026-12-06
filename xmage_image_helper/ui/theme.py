@@ -45,6 +45,7 @@ def build_style(family: str | None = None) -> str:
     c = C
     hover = c.blend(c.ACCENT, c.TEXT if c.MODE == "light" else "#FFFFFF", 0.14)
     dis = c.blend(c.ACCENT, c.BG, 0.62)
+    warn_bg = c.blend(c.WARN, c.PANEL, 0.88)
     return f"""
 * {{ font-family: "{family}", "Segoe UI", sans-serif; font-size: 10pt; }}
 QWidget {{ background: {c.BG}; color: {c.TEXT}; }}
@@ -59,6 +60,11 @@ QFrame#colDeck, QFrame#colCard {{ background: {c.BG}; border: 0; }}
 QFrame#infobox {{ background: {c.PANEL}; border: 0; border-top: 2px solid {c.TEXT}; border-bottom: 2px solid {c.TEXT};
   border-left: 1px solid {c.BORDER}; border-right: 1px solid {c.BORDER}; border-radius: 0; }}
 QFrame#infobox QLabel {{ background: transparent; }}
+QFrame#card, QFrame#zipcard {{ background: {c.PANEL}; border: 1px solid {c.BORDER}; border-radius: 10px; }}
+QFrame#zipcard {{ border: 1px solid {c.ACCENT}; }}
+QFrame#card QLabel, QFrame#card QCheckBox, QFrame#zipcard QLabel {{ background: transparent; }}
+QFrame#warnbox {{ background: {warn_bg}; border: 1px solid {c.WARN}; border-radius: 8px; }}
+QFrame#warnbox QLabel {{ background: transparent; }}
 QFrame#colDeck QLabel, QFrame#colDeck QCheckBox, QFrame#colCard QLabel, QFrame#colCard QCheckBox {{ background: transparent; }}
 QWidget#side {{ background: {c.SIDE}; border-right: 1px solid {c.BORDER}; }}
 QWidget#side QLabel {{ background: transparent; }}
@@ -134,3 +140,25 @@ def styled_menu(parent=None):
     m.setWindowFlags(m.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
     m.setAttribute(Qt.WA_TranslucentBackground, True)
     return m
+
+
+def _box(parent, title: str, text: str, buttons):
+    from PySide6.QtWidgets import QMessageBox
+    b = QMessageBox(parent)
+    b.setIcon(QMessageBox.NoIcon)   # no icon: the text gets the whole dialog width
+    b.setWindowTitle(title)
+    b.setText(text)
+    b.setStandardButtons(buttons)
+    return b
+
+
+def confirm(parent, title: str, text: str) -> bool:
+    from PySide6.QtWidgets import QMessageBox
+    b = _box(parent, title, text, QMessageBox.Yes | QMessageBox.No)
+    b.setDefaultButton(QMessageBox.Yes)
+    return b.exec() == QMessageBox.Yes
+
+
+def notify(parent, title: str, text: str) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    _box(parent, title, text, QMessageBox.Ok).exec()
