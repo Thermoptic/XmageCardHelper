@@ -56,6 +56,9 @@ QLabel#muted {{ color: {c.MUTED}; }}
 QLabel#cardname {{ font-size: 14pt; font-weight: 700; }}
 QLabel#preview {{ background: transparent; border: 0; color: {c.MUTED}; }}
 QFrame#colDeck, QFrame#colCard {{ background: {c.BG}; border: 0; }}
+QFrame#infobox {{ background: {c.PANEL}; border: 0; border-top: 2px solid {c.TEXT}; border-bottom: 2px solid {c.TEXT};
+  border-left: 1px solid {c.BORDER}; border-right: 1px solid {c.BORDER}; border-radius: 0; }}
+QFrame#infobox QLabel {{ background: transparent; }}
 QFrame#colDeck QLabel, QFrame#colDeck QCheckBox, QFrame#colCard QLabel, QFrame#colCard QCheckBox {{ background: transparent; }}
 QWidget#side {{ background: {c.SIDE}; border-right: 1px solid {c.BORDER}; }}
 QWidget#side QLabel {{ background: transparent; }}
