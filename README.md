@@ -4,6 +4,16 @@ A Windows desktop tool that downloads missing Magic: The Gathering card images f
 
 ![XMage Image Helper](docs/screenshot.png)
 
+## Introduction
+
+I built this because XMage drove me up the wall.
+
+Picture it: you are one card short. A single card from a single set has no artwork, and XMage's answer is to download the entire set as a ZIP file. Four hundred megabytes, for one card. Do that a few times and suddenly you are sitting on 7 GB of images when you actually needed about 400 MB of them. Your disk is full of cards you will never play.
+
+So I made the tool I wanted. XMage Image Helper downloads exactly the images you need and nothing else. Paste your card list, or open a `.dck` file straight from XMage. Or, if you are only missing one card, just type its name. The program checks that your XMage folder is set up correctly, downloads the right images from Scryfall, saves them in the right folders and renames them in the exact format XMage expects. Then you start XMage, and the cards are simply there.
+
+No giant ZIP files, no wasted gigabytes, no fiddling with file names. It just works.
+
 ## What it does
 
 XMage shows card art from image files on disk. New sets, new printings and brand new cards are often missing, and XMage's own downloader can be slow, incomplete or out of date. XMage Image Helper fills those gaps in seconds:
