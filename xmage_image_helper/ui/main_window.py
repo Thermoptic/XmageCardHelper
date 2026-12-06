@@ -105,7 +105,8 @@ class MainWindow(QMainWindow):
         bar.setFixedHeight(26)
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(14, 0, 14, 0)
-        self.bar_left = QLabel("READY")
+        self.bar_left = QLabel("")
+        self.dir_status = self.bar_left
         self.bar_left.setObjectName("statusbar")
         self.bar_right = QLabel("")
         self.bar_right.setObjectName("statusbar")
@@ -158,12 +159,6 @@ class MainWindow(QMainWindow):
             l.setContentsMargins(20, 3, 20, 3)
             v.addWidget(l)
         v.addStretch()
-        self.dir_status = QLabel()
-        self.dir_status.setObjectName("muted")
-        self.dir_status.setWordWrap(True)
-        self.dir_status.setContentsMargins(20, 0, 20, 0)
-        self.dir_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        v.addWidget(self.dir_status)
         return side
 
     def _set_nav_icons(self):
@@ -289,19 +284,13 @@ class MainWindow(QMainWindow):
         self.dest.setFixedHeight(96)
         v.addWidget(self.dest)
 
-        # status + download
-        bottom = QHBoxLayout()
-        bottom.setSpacing(12)
-        self.status = QLabel("Enter a card to begin.")
-        self.status.setWordWrap(True)
-        self.status.setMinimumHeight(20)
+        # progress (only visible while working) + download; messages go to the status bar
+        self.status = QLabel()  # kept for say(); shown in the bottom bar, not here
+        self.status.setVisible(False)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
-        self.progress.setFixedWidth(120)
         self.progress.setVisible(False)
-        bottom.addWidget(self.status, 1)
-        bottom.addWidget(self.progress)
-        v.addLayout(bottom)
+        v.addWidget(self.progress)
         self.btn_dl = QPushButton("Download Artwork")
         self.btn_dl.setObjectName("primary")
         self.btn_dl.setFixedHeight(44)
@@ -314,6 +303,7 @@ class MainWindow(QMainWindow):
         color = color or C.MUTED
         plain = _html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "  \u00b7  ", msg)))
         self.bar_right.setText(plain)
+        self.bar_right.setToolTip(plain)
         self.status.setText(f'<span style="color:{color}">{msg}</span>')
 
     def run(self, fn, on_done, on_fail=None, on_progress=None, **kw):
@@ -335,7 +325,6 @@ class MainWindow(QMainWindow):
 
     def set_busy(self, busy: bool):
         self._busy = busy
-        self.bar_left.setText("WORKING" if busy else "READY")
         self.btn_find.setEnabled(not busy)
         self.update_controls()
 
@@ -349,7 +338,7 @@ class MainWindow(QMainWindow):
         self.st_zip.setText(f'<span style="color:{C.BAD}">!!</span> zip mode: ON (XMage ignores loose files)' if z
                             else f'<span style="color:{C.MUTED}">zip mode: off</span>')
         self.st_zip.setToolTip(z or "")
-        self.dir_status.setText(str(st.path).replace("\\", "\\\u200b") if ok else "Open settings to choose the XMage folder.")
+        self.dir_status.setText(str(st.path) if ok else "Open settings to choose the XMage folder.")
         self.dir_ok = ok
         self.update_db_status()
 
