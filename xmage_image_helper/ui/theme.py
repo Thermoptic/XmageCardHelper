@@ -116,6 +116,21 @@ QCheckBox::indicator {{ width: 20px; height: 20px; border: 1px solid {c.BORDER2}
 QCheckBox::indicator:hover {{ border-color: {c.ACCENT}; }}
 QCheckBox::indicator:checked {{ background: {c.ACCENT}; border-color: {c.ACCENT}; image: url({_check}); }}
 QSplitter::handle {{ background: {c.BORDER}; }}
+QMenu {{ background: {c.PANEL}; color: {c.TEXT}; border: 1px solid {c.BORDER2}; border-radius: 10px; padding: 6px; }}
+QMenu::item {{ background: transparent; padding: 8px 26px 8px 14px; margin: 1px 0; border-radius: 6px; }}
+QMenu::item:selected {{ background: {c.SEL}; color: {c.TEXT}; }}
+QMenu::item:disabled {{ color: {c.BORDER2}; background: transparent; }}
+QMenu::separator {{ height: 1px; background: {c.BORDER}; margin: 6px 8px; }}
 QToolTip {{ background: {c.TEXT}; color: {c.BG}; border: 0; padding: 4px 8px; }}
 QDialog, QMessageBox {{ background: {c.BG}; }}
 """
+
+
+def styled_menu(parent=None):
+    """A QMenu with real rounded corners (needs a translucent, frameless popup window)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMenu
+    m = QMenu(parent)
+    m.setWindowFlags(m.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    m.setAttribute(Qt.WA_TranslucentBackground, True)
+    return m

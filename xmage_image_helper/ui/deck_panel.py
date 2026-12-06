@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import quote
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QPoint, QUrl, Qt
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem,
+                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
 from ..services import deck_scanner as ds
 from ..services.deck_parser import parse_deck_text
 from ..services.xmage_directory import validate_images_dir
 from . import colors as C
+from .theme import styled_menu
 
 def status_colors() -> dict:
     return {ds.HAVE: C.OK, ds.MISSING: C.WARN, ds.BROKEN: C.WARN, ds.UNSUPPORTED: C.BAD, ds.UNKNOWN: C.BAD}
@@ -66,6 +68,9 @@ class DeckPanel(QFrame):
         h.setSectionResizeMode(1, QHeaderView.Interactive)
         h.setSectionResizeMode(4, QHeaderView.Stretch)
         self.table.setColumnWidth(1, 210)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.context_menu)
+        self.table.cellDoubleClicked.connect(lambda r, c: self.show_in_preview(r))
 
         self.summary = QLabel("")
         self.summary.setTextFormat(Qt.RichText)
@@ -100,6 +105,100 @@ class DeckPanel(QFrame):
         lay.addWidget(self.table, 1)
         lay.addWidget(self.summary)
         lay.addLayout(bottom)
+
+    # ------------------------------------------------- per-card actions
+    @staticmethod
+    def scryfall_url(it) -> str:
+        p = it.printing
+        if p:
+            return f"https://scryfall.com/card/{p.set_code.lower()}/{quote(p.collector_number)}"
+        return "https://scryfall.com/search?q=" + quote('!"' + it.name + '"')
+
+    @staticmethod
+    def deck_line(it) -> str:
+        sb = "SB:" if it.sideboard else ""
+        if it.set_code:
+            return f"{sb}{it.qty} [{it.set_code}:{it.number}] {it.name}"
+        return f"{sb}{it.qty} {it.name}"
+
+    def show_in_preview(self, row: int):
+        if not 0 <= row < len(self.items):
+            return
+        it = self.items[row]
+        self.main.input.setText(self.scryfall_url(it) if it.printing else it.name)
+        self.main.find_card()
+
+    def context_menu(self, pos: QPoint):
+        row = self.table.rowAt(pos.y())
+        if not 0 <= row < len(self.items):
+            return
+        self.table.selectRow(row)
+        it = self.items[row]
+        clip = QGuiApplication.clipboard()
+        menu = styled_menu(self)
+        act_show = menu.addAction("Show in preview")
+        menu.addSeparator()
+        act_url = menu.addAction("Copy Scryfall URL")
+        act_name = menu.addAction("Copy card name")
+        act_line = menu.addAction("Copy as deck line")
+        files = [f.path for f in it.plan.files] if it.plan and it.plan.supported else []
+        act_path = menu.addAction("Copy image file path" + ("s" if len(files) > 1 else ""))
+        act_path.setEnabled(bool(files))
+        menu.addSeparator()
+        act_web = menu.addAction("Open on Scryfall")
+        folder = files[0].parent if files else None
+        act_folder = menu.addAction("Open image folder")
+        act_folder.setEnabled(bool(folder and folder.is_dir()))
+        menu.addSeparator()
+        todo = it.files_to_get()
+        act_dl = menu.addAction("Download this card" if todo else "Download this card (nothing missing)")
+        act_dl.setEnabled(bool(todo) and it.status in (ds.MISSING, ds.BROKEN) and not self.main._busy)
+        chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
+        if chosen is act_show:
+            self.show_in_preview(row)
+        elif chosen is act_url:
+            clip.setText(self.scryfall_url(it))
+        elif chosen is act_name:
+            clip.setText(it.name)
+        elif chosen is act_line:
+            clip.setText(self.deck_line(it))
+        elif chosen is act_path:
+            clip.setText("\n".join(str(f) for f in files))
+        elif chosen is act_web:
+            QDesktopServices.openUrl(QUrl(self.scryfall_url(it)))
+        elif chosen is act_folder and folder:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        elif chosen is act_dl:
+            self.download_one(it)
+
+    def download_one(self, it):
+        m = self.main
+        if not validate_images_dir(m.settings.images_dir).ok:
+            self._ready()
+            return
+        images_dir, replace = Path(m.settings.images_dir), self.replace_cb.isChecked()
+        m.set_busy(True)
+        m.say(f"Downloading {it.name}…")
+
+        def work(progress):
+            return ds.download_missing([it], images_dir, m.client, replace_invalid=replace)
+
+        def done(res):
+            m.set_busy(False)
+            self.fill()
+            if res["failed"]:
+                m.say("Failed: " + "; ".join(x for _, x in res["failed"][:3]), C.BAD)
+            elif res["skipped_invalid"]:
+                m.say(f"{it.name}: broken file left in place (tick 'Replace broken files').", C.WARN)
+            else:
+                m.say(f"Saved {len(res['saved'])} file(s) for {it.name}.", C.OK)
+            m.refresh_dir_status()
+            m.show_current()
+
+        def fail(e):
+            m.set_busy(False)
+            m.say(f"Download failed: {e}", C.BAD)
+        m.run(work, done, fail, on_progress=lambda i, n, msg: None)
 
     def restyle(self):
         if self.items:
