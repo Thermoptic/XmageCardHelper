@@ -1,4 +1,4 @@
-"""Build the portable .exe: python build.py  (keeps settings/log/cache that live next to the old exe)."""
+"""Build the portable .exe: python build.py  (keeps settings, history, log and cache that live next to the old exe)."""
 import shutil
 import subprocess
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 out = root / "dist" / "XMage Image Helper"
-keep = ["settings.json", "app.log", "cache", "theme"]
+keep = ["settings.json", "history.json", "app.log", "cache", "theme"]
 stash = Path(tempfile.mkdtemp(prefix="xih-keep-"))
 for n in keep:
     p = out / n
