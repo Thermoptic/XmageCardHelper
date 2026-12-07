@@ -314,7 +314,7 @@ class MainWindow(QMainWindow):
         self.progress.setTextVisible(False)
         self.progress.setVisible(False)
         v.addWidget(self.progress)
-        self.btn_dl = QPushButton("Download Artwork")
+        self.btn_dl = QPushButton("Download Card")
         self.btn_dl.setObjectName("primary")
         self.btn_dl.setFixedHeight(44)
         self.btn_dl.clicked.connect(self.download)

@@ -70,7 +70,7 @@ Click **Download missing (n)** and the program fetches everything that is missin
 - Browse all printings and artworks with the previous and next buttons or the drop-down list ("Artwork 3 of 5").
 - Double-faced cards: use **Show other face** to see the back, and both faces are saved correctly.
 - The destination box shows exactly which file will be written and whether it already exists.
-- **Download Artwork** saves the chosen printing into XMage's folder.
+- **Download Card** saves the chosen printing into XMage's folder.
 
 **History page**
 - Every deck you download images for is logged with its name, date, number of images downloaded and number of cards.
