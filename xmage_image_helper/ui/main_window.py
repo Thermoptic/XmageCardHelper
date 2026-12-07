@@ -6,9 +6,10 @@ import re
 import sys
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
-from PySide6.QtCore import QByteArray, QEvent, QSize, QObject, QPoint, QRectF, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QByteArray, QEvent, QSize, QObject, QPoint, QRectF, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QSplitter, QInputDialog,
                                QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                                QSizePolicy, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
@@ -28,7 +29,7 @@ from . import colors as C
 from .deck_panel import DeckPanel
 from .history_page import HistoryPage
 from .settings_page import SettingsPage
-from .theme import _asset, apply_theme, confirm
+from .theme import _asset, apply_theme, confirm, styled_menu
 from .icons import card_icon, clock_icon, deck_icon, gear_icon
 from .titlebar import TitleBar
 
@@ -107,6 +108,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.deck_panel)
         self.history_page = HistoryPage(self.history)
         self.history_page.check_requested.connect(self.check_deck)
+        self.history_page.show_requested.connect(self.show_card_entry)
         self.stack.addWidget(self.history_page)
         self.stack.addWidget(self.settings_page)
         split.addWidget(self.stack)
@@ -224,6 +226,8 @@ class MainWindow(QMainWindow):
         self.preview.resized.connect(lambda: self._cur_pm is not None and self._set_pix(self._cur_pm))
         self.preview.setObjectName("preview")
         self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.preview.customContextMenuRequested.connect(self.preview_menu)
         self.preview.setMinimumSize(280, 330)
         self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -445,6 +449,53 @@ class MainWindow(QMainWindow):
             key = "deck"
             self.stack.setCurrentWidget(self.deck_panel)
         self.nav[key].setChecked(True)
+
+    def show_card_entry(self, entry: dict):
+        """History > Show: open a single card from the history in the preview."""
+        self.input.setText(entry.get("url") or entry.get("name", ""))
+        self.find_card()
+
+    @staticmethod
+    def scryfall_url(p: Printing) -> str:
+        return f"https://scryfall.com/card/{p.set_code.lower()}/{quote(p.collector_number)}"
+
+    def preview_menu(self, pos: QPoint):
+        """Right-click on the preview: the same actions as the deck list menu."""
+        p, plan = self.current_printing(), self.plan
+        if not p:
+            return
+        clip = QGuiApplication.clipboard()
+        files = [f.path for f in plan.files] if plan and plan.supported else []
+        folder = files[0].parent if files else None
+        todo = [f for f in plan.files if f.status in ("missing", "invalid")] if plan and plan.supported else []
+        menu = styled_menu(self)
+        act_url = menu.addAction("Copy Scryfall URL")
+        act_name = menu.addAction("Copy card name")
+        act_line = menu.addAction("Copy as deck line")
+        act_path = menu.addAction("Copy image file path" + ("s" if len(files) > 1 else ""))
+        act_path.setEnabled(bool(files))
+        menu.addSeparator()
+        act_web = menu.addAction("Open on Scryfall")
+        act_folder = menu.addAction("Open image folder")
+        act_folder.setEnabled(bool(folder and folder.is_dir()))
+        menu.addSeparator()
+        act_dl = menu.addAction("Download this card" if todo else "Download this card (nothing missing)")
+        act_dl.setEnabled(bool(todo) and not self._busy)
+        chosen = menu.exec(self.preview.mapToGlobal(pos))
+        if chosen is act_url:
+            clip.setText(self.scryfall_url(p))
+        elif chosen is act_name:
+            clip.setText(p.name)
+        elif chosen is act_line:
+            clip.setText(f"1 [{p.set_code.upper()}:{p.collector_number}] {p.name}")
+        elif chosen is act_path:
+            clip.setText(chr(10).join(str(f) for f in files))
+        elif chosen is act_web:
+            QDesktopServices.openUrl(QUrl(self.scryfall_url(p)))
+        elif chosen is act_folder and folder:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        elif chosen is act_dl:
+            self.download()
 
     def check_deck(self, entry: dict):
         """History > Check: load the deck again (fresh from its file if it still exists) and scan it."""
@@ -763,6 +814,9 @@ class MainWindow(QMainWindow):
                 parts.append("Failed:<br>" + "<br>".join(f"{pp.name}: {m}" for pp, m in res.failed))
                 color = C.BAD
             self.say("<br>".join(parts) or "Nothing to do.", color)
+            if res.saved:
+                self.history.add_card(p.name, p.set_code, p.set_name, p.collector_number, self.scryfall_url(p),
+                                      len(res.saved))
 
         def fail(e):
             self.progress.setVisible(False)

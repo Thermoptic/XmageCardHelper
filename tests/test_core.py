@@ -243,3 +243,14 @@ def test_commander_colors():
     items = [N(sideboard=False, name="Sol Ring", printing=None), N(sideboard=True, name="Bre", printing=N(id="x"))]
     assert dc.commander_colors(items, Fake()) == "WR"
     assert dc.commander_colors(items[:1], Fake()) == ""
+
+
+def test_history_limits_per_kind(tmp_path):
+    from xmage_image_helper.services.history_store import HistoryStore, MAX_PER_KIND
+    h = HistoryStore(tmp_path / "h.json")
+    for i in range(MAX_PER_KIND + 5):
+        h.add(f"deck{i}", None, "t", 1, 1)
+        h.add_card(f"card{i}", "znr", "Zendikar", str(i), "u", 1)
+    assert len(h.load("deck")) == MAX_PER_KIND and len(h.load("card")) == MAX_PER_KIND
+    assert h.load("card")[0]["name"] == f"card{MAX_PER_KIND + 4}"
+    assert "deck0" not in [d["name"] for d in h.load("deck")]
