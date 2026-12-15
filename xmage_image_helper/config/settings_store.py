@@ -20,6 +20,11 @@ class Settings:
     accent: str = "Purple"   # a key of ui.colors.ACCENTS
     window_geometry: str = ""                          # base64 of QWidget.saveGeometry() (size, position, maximised)
     splitter_sizes: list = field(default_factory=list)  # widths of the deck/Settings and card columns
+    db_tile: int = 170       # Database page: card size, names, grouping, sort order
+    db_names: bool = True
+    db_group: str = "Type"
+    db_sort: str = "Name"
+    db_desc: bool = False
 
 
 class SettingsStore:

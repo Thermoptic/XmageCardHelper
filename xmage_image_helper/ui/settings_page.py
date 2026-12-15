@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, 
 from ..config.settings_store import Settings
 from ..services import xmage_directory as xd
 from . import colors as C
+from .widgets import Combo
 from .directory_panel import DirectoryPanel
 from .theme import confirm, notify
 
@@ -117,7 +118,7 @@ class SettingsPage(QWidget):
 
         # --- appearance ---------------------------------------------------
         a, av = _card("APPEARANCE")
-        self.mode = QComboBox()
+        self.mode = Combo()
         self.mode.addItem("Light", "light")
         self.mode.addItem("Dark", "dark")
         self.swatches: dict[str, QPushButton] = {}
@@ -151,7 +152,7 @@ class SettingsPage(QWidget):
 
         # --- downloads ----------------------------------------------------
         d, dv = _card("DOWNLOADS")
-        self.quality = QComboBox()
+        self.quality = Combo()
         self.quality.addItem("Large (672\u00d7936, XMage's own choice)", "large")
         self.quality.addItem("Normal (488\u00d7680, smaller files)", "normal")
         self.hide = QCheckBox("Hide printings that XMage's card database does not contain")

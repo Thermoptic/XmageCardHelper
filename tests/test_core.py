@@ -284,3 +284,31 @@ def test_history_same_deck_replaces(tmp_path):
     h.add("Cardmarket Import 2026-12-15", None, "1 A", 1, 1)
     items = h.load("deck")
     assert len(items) == 1 and items[0]["images"] == 1 and items[0]["colors"] == "UB"
+
+
+def test_image_library_grouping_and_filter(tmp_path):
+    from pathlib import Path
+    from xmage_image_helper.services import image_library as lib
+    def mk(name, set_, num, **meta):
+        c = lib.LibCard(set_, num, name, Path("x.jpg"), 1.0)
+        c.meta = meta
+        return c
+    cards = [mk("Sol Ring", "C21", "263", type_line="Artifact", colors=[], color_identity=[], cmc=1, rarity="uncommon"),
+             mk("Bolt", "M11", "146", type_line="Instant", colors=["R"], color_identity=["R"], cmc=1, rarity="common"),
+             mk("Elf", "M11", "180", type_line="Creature - Elf", colors=["G"], color_identity=["G"], cmc=1, rarity="common")]
+    g = lib.group_cards(cards, "Type", "Name", False)
+    assert [t for t, _ in g] == ["CREATURE", "ARTIFACT", "INSTANT"]
+    g = lib.group_cards(cards, "Color", "Name", False)
+    assert [t for t, _ in g] == ["RED", "GREEN", "COLORLESS"]
+    assert [c.name for c in lib.group_cards(cards, "No Grouping", "Name", True)[0][1]] == ["Sol Ring", "Elf", "Bolt"]
+    deck = {"kind": "deck", "text": "1 [M11:146] Bolt\n1 Sol Ring\n"}
+    assert sorted(c.name for c in lib.filter_by_entries(cards, [deck])) == ["Bolt", "Sol Ring"]
+    one = {"kind": "card", "set": "M11", "number": "180", "name": "Elf"}
+    assert [c.name for c in lib.filter_by_entries(cards, [one])] == ["Elf"]
+    store = lib.MetaStore(tmp_path / "m.json")
+    class Fake:
+        def collection(self, ids):
+            return [{"set": "m11", "collector_number": "146", "type_line": "Instant", "colors": ["R"], "cmc": 1}], []
+    c = mk("Bolt", "M11", "146")
+    store.fetch([c], Fake())
+    assert lib.MetaStore(tmp_path / "m.json").data["M11|146"]["type_line"] == "Instant"

@@ -83,6 +83,17 @@ def copy_icon(color: str, size: int = 18) -> QIcon:
     return QIcon(_pm(size, d))
 
 
+def database_icon(color: str, size: int = 18) -> QIcon:
+    """A 2x2 grid of little cards."""
+    def d(p, n):
+        p.setPen(_pen(color, n, 1.5))
+        p.setBrush(Qt.NoBrush)
+        for x in (0.14, 0.54):
+            for y in (0.14, 0.54):
+                p.drawRoundedRect(QRectF(x, y, 0.32, 0.32), 0.06, 0.06)
+    return QIcon(_pm(size, d))
+
+
 def clock_icon(color: str, size: int = 18) -> QIcon:
     def d(p, n):
         p.setPen(_pen(color, n))

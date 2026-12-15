@@ -90,7 +90,10 @@ QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border: 1px solid {c.A
 QPlainTextEdit {{ padding: 8px 10px; }}
 QComboBox::drop-down {{ border: 0; width: 26px; }}
 QComboBox QAbstractItemView {{ background: {c.PANEL}; border: 1px solid {c.BORDER2}; outline: 0;
-  selection-background-color: {c.SEL}; selection-color: {c.TEXT}; }}
+  padding: 6px; font-size: 11pt; color: {c.TEXT}; selection-background-color: {c.SEL}; selection-color: {c.TEXT}; }}
+QComboBox QAbstractItemView::item {{ min-height: 34px; padding: 0 12px; margin: 2px 0; border-radius: 4px; }}
+QComboBox QAbstractItemView::item:hover {{ background: {c.SEL}; }}
+QComboBox QAbstractItemView::item:selected {{ background: {c.SEL}; color: {c.TEXT}; }}
 
 QPushButton, QToolButton {{
   background: {c.PANEL}; border: 1px solid {c.ACCENT_TEXT}; color: {c.ACCENT_TEXT}; border-radius: 4px; padding: 8px 18px; }}
@@ -111,6 +114,12 @@ QTableCornerButton::section {{ background: {c.HD}; border: 0; }}
 QProgressBar {{ background: {c.BORDER}; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {c.ACCENT}; border-radius: 3px; }}
 
+QLabel#fieldlabel {{ color: {c.MUTED}; font-size: 8pt; font-weight: 700; letter-spacing: 1px; }}
+QFrame#toolbar {{ background: {c.PANEL}; border: 1px solid {c.BORDER}; border-radius: 8px; }}
+QFrame#toolbar QLabel, QFrame#toolbar QWidget {{ background: transparent; }}
+QSlider::groove:horizontal {{ height: 4px; background: {c.BORDER}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {c.ACCENT}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {c.ACCENT}; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {c.BORDER2}; border-radius: 3px; min-height: 28px; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}

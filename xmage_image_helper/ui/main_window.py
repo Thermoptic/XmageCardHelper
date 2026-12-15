@@ -26,11 +26,13 @@ from ..services.xmage_directory import client_version, validate_images_dir, zip_
 from ..services.xmage_naming import plan_for_printing, scryfall_to_xmage_number
 from ..workers.worker import Worker
 from . import colors as C
+from .widgets import Combo
 from .deck_panel import DeckPanel
+from .database_page import DatabasePage
 from .history_page import HistoryPage
 from .settings_page import SettingsPage
 from .theme import _asset, apply_theme, confirm, styled_menu
-from .icons import clock_icon, copy_icon, deck_icon, gear_icon
+from .icons import clock_icon, copy_icon, database_icon, deck_icon, gear_icon
 from .titlebar import TitleBar
 
 log = logging.getLogger(__name__)
@@ -160,9 +162,14 @@ class MainWindow(QMainWindow):
         self.history_page.check_requested.connect(self.check_deck)
         self.history_page.show_requested.connect(self.show_card_entry)
         self.stack.addWidget(self.history_page)
+        self.database_page = DatabasePage(self)
+        self.database_page.load_prefs(self.settings)
+        self.stack.addWidget(self.database_page)
         self.stack.addWidget(self.settings_page)
         split.addWidget(self.stack)
-        split.addWidget(self._build_card_panel())
+        self.card_panel = self._build_card_panel()
+        split.addWidget(self.card_panel)
+        self._split_sizes = None   # column widths while the Database page hides the card column
         split.setStretchFactor(0, 5)
         split.setStretchFactor(1, 6)
         split.setSizes([700, 700])
@@ -212,6 +219,7 @@ class MainWindow(QMainWindow):
             return b
         nav_button("deck", "Import", True).clicked.connect(lambda: self.show_page("deck"))
         nav_button("history", "History", True).clicked.connect(lambda: self.show_page("history"))
+        nav_button("database", "Database", True).clicked.connect(lambda: self.show_page("database"))
         nav_button("settings", "Settings", True).clicked.connect(lambda: self.show_page("settings"))
         self.btn_settings = self.nav["settings"]
         self.nav["deck"].setChecked(True)
@@ -234,6 +242,7 @@ class MainWindow(QMainWindow):
         self.nav["deck"].setIcon(deck_icon(col, 20))
         self.nav["settings"].setIcon(gear_icon(col, 20))
         self.nav["history"].setIcon(clock_icon(col, 20))
+        self.nav["database"].setIcon(database_icon(col, 20))
         if hasattr(self, "btn_copy"):
             self.btn_copy.setIcon(copy_icon(C.MUTED, 16))
         for b in self.nav.values():
@@ -342,7 +351,7 @@ class MainWindow(QMainWindow):
         self.btn_next.setToolTip("Next artwork (Right arrow). Stops at the last one.")
         for b in (self.btn_prev, self.btn_next):
             b.setFixedSize(48, H)
-        self.combo = QComboBox()
+        self.combo = Combo()
         self.combo.setFixedHeight(H)
         self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo.setMinimumContentsLength(14)
@@ -487,19 +496,31 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         try:
             self.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
-            self.settings.splitter_sizes = [int(x) for x in self.split.sizes()]
+            self.settings.splitter_sizes = [int(x) for x in (self.split.sizes() if self.card_panel.isVisible() else (self._split_sizes or self.split.sizes()))]
+            self.database_page.store_prefs(self.settings)
             self.store.save(self.settings)
         except Exception:  # noqa: BLE001 - never block closing
             log.exception("could not save window state")
         super().closeEvent(e)
 
     def show_page(self, key: str):
-        """Swap the middle column between Deck, History and Settings."""
+        """Swap the middle column between Import, History, Database and Settings."""
         if self.stack.currentWidget() is self.settings_page and key != "settings":
             self.set_theme(self.settings.theme, self.settings.accent)  # leaving Settings unsaved = discard
+        wide = key == "database"      # the Database page uses the whole width, so the card column is hidden
+        if wide and self.card_panel.isVisible():
+            self._split_sizes = self.split.sizes()
+            self.card_panel.setVisible(False)
+        elif not wide and not self.card_panel.isVisible():
+            self.card_panel.setVisible(True)
+            if self._split_sizes and all(x > 0 for x in self._split_sizes):
+                self.split.setSizes(self._split_sizes)
         if key == "settings":
             self.settings_page.load(self.settings)
             self.stack.setCurrentWidget(self.settings_page)
+        elif key == "database":
+            self.stack.setCurrentWidget(self.database_page)
+            self.database_page.refresh()
         elif key == "history":
             self.history_page.refresh()
             self.stack.setCurrentWidget(self.history_page)

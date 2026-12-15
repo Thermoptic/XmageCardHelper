@@ -20,8 +20,8 @@ DEFAULT_ACCENT = "Purple"
 _PALETTES = {
     "light": dict(BG="#F4F5F8", SIDE="#FFFFFF", PANEL="#FFFFFF", PANEL2="#F4F5F8", BORDER="#DCDEE4", BORDER2="#B9BCC6",
                   TEXT="#1B1B1F", MUTED="#6F7380", OK="#3F7F35", WARN="#C2570C", BAD="#C62828"),
-    "dark": dict(BG="#1B1925", SIDE="#14121C", PANEL="#272435", PANEL2="#1B1925", BORDER="#3D3954", BORDER2="#4D4866",
-                 TEXT="#EBE9F4", MUTED="#9A96B3", OK="#7BC47F", WARN="#F58A3C", BAD="#FF7B7B"),
+    "dark": dict(BG="#1A1A1D", SIDE="#131315", PANEL="#252528", PANEL2="#1A1A1D", BORDER="#3A3A40", BORDER2="#4A4A52",
+                 TEXT="#ECECF0", MUTED="#9B9BA5", OK="#7BC47F", WARN="#F58A3C", BAD="#FF7B7B"),
 }
 
 MODE = "light"
@@ -52,6 +52,15 @@ def apply(mode: str, accent: str) -> None:
     g.update(_PALETTES[mode])
     ACCENT, ON_ACCENT = swatch(accent, mode)
     ACCENT_TEXT = ACCENT
+    # tint the neutral surfaces with the accent, so the background follows the accent colour too
+    amount = {"BG": 0.05, "SIDE": 0.04, "PANEL2": 0.05, "BORDER": 0.08, "BORDER2": 0.08, "MUTED": 0.10}
+    if mode == "dark":
+        amount.update(PANEL=0.07, BG=0.07, SIDE=0.06, PANEL2=0.07, BORDER=0.12, BORDER2=0.12)
+    else:
+        amount.update(PANEL=0.0)
+    for k, t in amount.items():
+        if t:
+            g[k] = blend(g[k], ACCENT, t)
     if mode == "light":
         g["HD"] = blend(ACCENT, "#16131F", 0.68)
         g["SEL"] = blend(ACCENT, "#FFFFFF", 0.89)

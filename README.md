@@ -77,6 +77,13 @@ Click **Download missing (n)** and the program fetches everything that is missin
 - Click **Check** on any entry to jump back to the Import page, reload that deck file and scan it again. If new cards were added to the deck since, they show up as missing and you can download them with one click.
 - Right-click an entry to check it or remove it. **Clear history** empties the list (your image files are never touched).
 
+**Database page**
+- Shows every card image you have in your XMage folder, read straight from disk (images inside ZIP files are not shown).
+- Group by Type, Sections (the deck or import a card came from), Color, Color Identity, Mana Value, Rarity, Set, Artist or No Grouping, and sort by name, mana value, rarity, set, artist, release date or when you added it.
+- Filter by your history: all cards, your latest 20 decks, your latest 20 Cardmarket imports or your latest 20 single cards, or pick one entry. There is also a name search.
+- A slider sets the card size and the grid re-flows to fit. Click a section header to collapse it, double-click a card to see it larger, right-click for copy and open actions.
+- Card details (type, color, rarity, artist) are fetched from Scryfall once and cached; the images never leave your disk.
+
 **Settings page**
 - XMage folders: client folder and images folder, with automatic detection and a Browse button.
 - Image quality and whether to hide unavailable printings.
