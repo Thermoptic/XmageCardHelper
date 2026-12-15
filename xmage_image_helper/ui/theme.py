@@ -70,6 +70,8 @@ QWidget#side {{ background: {c.SIDE}; border-right: 1px solid {c.BORDER}; }}
 QWidget#side QLabel {{ background: transparent; }}
 QPushButton#nav {{ background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 0;
   padding: 11px 16px; text-align: left; color: {c.TEXT}; font-size: 11pt; }}
+QToolButton#copybtn {{ background: transparent; border: 0; border-radius: 6px; padding: 0; }}
+QToolButton#copybtn:hover {{ background: {c.SEL}; }}
 QPushButton#nav:hover {{ background: {c.SEL}; }}
 QPushButton#nav:checked {{ background: {c.SEL}; font-weight: 700; border-left: 3px solid {c.ACCENT}; }}
 QWidget#titlebar {{ background: {c.HD}; border: 0; }}

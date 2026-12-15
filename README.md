@@ -36,14 +36,14 @@ It never touches ZIP archives and never overwrites an image that is already vali
 1. Download or build the program and start `XMage Image Helper.exe`.
 2. Open **Settings** and choose your XMage folder (the one that contains `db` and `lib`). The images folder is detected automatically; you can change it.
 3. Turn off ZIP mode if the program tells you to (see below).
-4. Open the **Deck** page, click **Open .dck file...**, and select your deck.
+4. Open the **Import** page, click **Import .dck file...**, and select your deck.
 5. Click **Download missing**. That is all.
 
 ## Importing a deck
 
 Importing is a single step.
 
-- Click **Open .dck file...** and pick any XMage deck file. The deck is scanned immediately.
+- Click **Import .dck file...** and pick any XMage deck file. The deck is scanned immediately.
 - Or paste a card list into the text box and click **Scan**. Lines like `4 Lightning Bolt` and `1 [M21:126] Village Rites` both work.
 
 The deck list then shows every card with its quantity, printing, and one of these states:
@@ -57,7 +57,7 @@ Click **Download missing (n)** and the program fetches everything that is missin
 
 ## Features
 
-**Deck page**
+**Import page**
 - Open `.dck` files or paste a list. Cards with a set and collector number keep that exact printing.
 - Status per card, with a summary of how many distinct cards, total cards and how many you already have.
 - Double-click a card to show it in the preview on the right.
@@ -74,7 +74,7 @@ Click **Download missing (n)** and the program fetches everything that is missin
 
 **History page**
 - Every deck you download images for is logged with its name, date, number of images downloaded and number of cards.
-- Click **Check** on any entry to jump back to the Deck page, reload that deck file and scan it again. If new cards were added to the deck since, they show up as missing and you can download them with one click.
+- Click **Check** on any entry to jump back to the Import page, reload that deck file and scan it again. If new cards were added to the deck since, they show up as missing and you can download them with one click.
 - Right-click an entry to check it or remove it. **Clear history** empties the list (your image files are never touched).
 
 **Settings page**

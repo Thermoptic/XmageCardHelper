@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QFrame
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
+from ..services import cardmarket_import as cm
 from ..services import deck_scanner as ds
 from ..services.deck_parser import parse_deck_text
 from ..services.xmage_directory import validate_images_dir
@@ -37,6 +39,7 @@ class DeckPanel(QFrame):
         self.main = main
         self.items: list = []
         self.colors = ""   # commander colour identity of the loaded deck
+        self.deck_name = None   # name for the history when the list did not come from a file (Cardmarket import)
         self.source_path = None   # the .dck file the text came from (None for a pasted list)
         self._loading = False
 
@@ -44,15 +47,18 @@ class DeckPanel(QFrame):
         title.setObjectName("section")
         self.text = QPlainTextEdit()
         self.text.setPlaceholderText(
-            "Paste a card list, or open an XMage .dck file.\n\n"
+            "Paste a card list, or import an XMage .dck file.\n\n"
             "1 [ZNR:316] Archpriest of Iona\n4 Lightning Bolt")
         self.text.setFixedHeight(120)
         self.text.setMinimumHeight(120)
-        b_open = QPushButton("Open .dck file…")
+        b_open = QPushButton("Import .dck file…")
+        b_cm = QPushButton("Import Cardmarket .csv")
+        b_cm.setToolTip("Add the cards of a Cardmarket shipment / article export (.csv) to the list")
         self.b_scan = QPushButton("Scan")
         self.b_scan.setObjectName("primary")
         self.text.textChanged.connect(self._text_edited)
         b_open.clicked.connect(self.open_file)
+        b_cm.clicked.connect(self.import_cardmarket)
         self.b_scan.clicked.connect(self.scan)
 
         self.table = QTableWidget(0, 5)
@@ -62,7 +68,9 @@ class DeckPanel(QFrame):
         self.table.setShowGrid(False)
         self.table.setTextElideMode(Qt.ElideMiddle)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.table.setFocusPolicy(Qt.NoFocus)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)   # smooth mouse-wheel scrolling
+        self.table.verticalScrollBar().setSingleStep(24)
+        self.table.setFocusPolicy(Qt.StrongFocus)   # so the arrow keys work after a click
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(30)
         h = self.table.horizontalHeader()
@@ -73,6 +81,7 @@ class DeckPanel(QFrame):
         h.setSectionResizeMode(1, QHeaderView.Interactive)
         h.setSectionResizeMode(4, QHeaderView.Stretch)
         self.table.setColumnWidth(1, 210)
+        self.table.itemSelectionChanged.connect(self._row_selected)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.context_menu)
         self.table.cellDoubleClicked.connect(lambda r, c: self.show_in_preview(r))
@@ -93,6 +102,7 @@ class DeckPanel(QFrame):
         top = QHBoxLayout()
         top.setSpacing(8)
         top.addWidget(b_open)
+        top.addWidget(b_cm)
         top.addWidget(self.b_scan)
         top.addStretch()
         bottom = QHBoxLayout()
@@ -125,6 +135,15 @@ class DeckPanel(QFrame):
         if it.set_code:
             return f"{sb}{it.qty} [{it.set_code}:{it.number}] {it.name}"
         return f"{sb}{it.qty} {it.name}"
+
+    def _row_selected(self):
+        """Selecting a card you already have shows it straight from your XMage folder (no Scryfall lookup)."""
+        rows = self.table.selectionModel().selectedRows()
+        if not rows or not 0 <= rows[0].row() < len(self.items):
+            return
+        it = self.items[rows[0].row()]
+        if it.status == ds.HAVE and it.printing and not self.main._busy:
+            self.main.show_local(it.printing)
 
     def show_in_preview(self, row: int):
         if not 0 <= row < len(self.items):
@@ -208,6 +227,7 @@ class DeckPanel(QFrame):
     def _text_edited(self):
         if not self._loading:
             self.source_path = None
+            self.deck_name = None
 
     def load_deck(self, text: str, path=None):
         """Put a deck list in the box and scan it."""
@@ -215,6 +235,7 @@ class DeckPanel(QFrame):
         self.text.setPlainText(text)
         self._loading = False
         self.source_path = path
+        self.deck_name = None
         self.scan()
 
     def restyle(self):
@@ -223,7 +244,7 @@ class DeckPanel(QFrame):
 
     # ------------------------------------------------------------------
     def open_file(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Open XMage deck", str(Path.home()),
+        f, _ = QFileDialog.getOpenFileName(self, "Import XMage deck", str(Path.home()),
                                            "XMage decks (*.dck);;All files (*)")
         if not f:
             return
@@ -233,6 +254,52 @@ class DeckPanel(QFrame):
             notify(self, "Cannot open file", str(e))
             return
         self.load_deck(data, Path(f))
+
+    def import_cardmarket(self):
+        """Add the cards of a Cardmarket article export (.csv) to the list. Press Scan afterwards."""
+        m = self.main
+        f, _ = QFileDialog.getOpenFileName(self, "Import Cardmarket export", str(Path.home()),
+                                           "Cardmarket export (*.csv);;All files (*)")
+        if not f:
+            return
+        try:
+            articles = cm.read_articles(f)
+        except (OSError, ValueError) as e:
+            notify(self, "Cannot import file", str(e))
+            return
+        if not articles:
+            self.summary.setText(span("No cards found in that file.", C.WARN))
+            return
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 0)
+        self.b_scan.setEnabled(False)
+
+        def work(progress):
+            return cm.to_deck_lines(articles, m.client, progress)
+
+        def done(res):
+            lines, missing = res
+            self.progress.setVisible(False)
+            self.b_scan.setEnabled(True)
+            if lines:
+                old = self.text.toPlainText().rstrip()
+                self._loading = True
+                self.text.setPlainText((old + "\n" if old else "") + "\n".join(lines))
+                self._loading = False
+                self.source_path = None
+                self.deck_name = "Cardmarket Import " + datetime.now().strftime("%Y-%m-%d")
+                m.history.add(self.deck_name, None, self.text.toPlainText(), 0, len(lines))
+            msg = span(f"Added {len(lines)} card(s) from {Path(f).name}. Press Scan to check them.", C.OK)
+            if missing:
+                msg += " " + span(f"{len(missing)} not found on Scryfall (Cardmarket id: {', '.join(missing[:5])}).",
+                                  C.WARN)
+            self.summary.setText(msg)
+
+        def fail(e):
+            self.progress.setVisible(False)
+            self.b_scan.setEnabled(True)
+            self.summary.setText(span(f"Import failed: {e}", C.BAD))
+        m.run(work, done, fail, on_progress=lambda i, n, msg: self.summary.setText(span(msg, C.MUTED)))
 
     def _ready(self) -> bool:
         s = self.main.settings
@@ -363,7 +430,7 @@ class DeckPanel(QFrame):
             self.summary.setText(msg + "<br>" + self.summary.text())
             m.refresh_dir_status()
             if res["saved"] or res["failed"]:
-                name = self.source_path.stem if self.source_path else "Pasted list"
+                name = self.deck_name or (self.source_path.stem if self.source_path else "Pasted list")
                 m.history.add(name, str(self.source_path) if self.source_path else None,
                               self.text.toPlainText(), len(res["saved"]), len(self.items), len(res["failed"]), self.colors)
 

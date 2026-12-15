@@ -50,7 +50,12 @@ class HistoryStore:
         entry = {"id": uuid.uuid4().hex, "name": name, "path": deck_path or "", "text": text,
                  "date": datetime.now().isoformat(timespec="seconds"), "images": images, "cards": cards,
                  "failed": failed, "colors": colors, "kind": "deck"}
-        self._save(self._trimmed([entry] + self.load()))
+        # the same deck again (same name, file and text) replaces its old entry instead of piling up
+        same = lambda d: (d["kind"] == "deck" and d.get("name") == name and d.get("path", "") == entry["path"]
+                          and d.get("text") == text)
+        keep_colors = next((d.get("colors", "") for d in self.load("deck") if same(d)), "")
+        entry["colors"] = colors or keep_colors
+        self._save(self._trimmed([entry] + [d for d in self.load() if not same(d)]))
         return entry
 
     def add_card(self, name: str, set_code: str, set_name: str, number: str, url: str, images: int) -> dict:

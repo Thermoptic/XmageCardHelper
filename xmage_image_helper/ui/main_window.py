@@ -22,7 +22,7 @@ from ..services import xmage_card_db
 from ..services.history_store import HistoryStore
 from ..services.printing_resolver import AmbiguousName, InvalidInput, PrintingResolver, Resolution
 from ..services.scryfall_client import ScryfallClient, ScryfallError
-from ..services.xmage_directory import validate_images_dir, zip_mode_warning
+from ..services.xmage_directory import client_version, validate_images_dir, zip_mode_warning
 from ..services.xmage_naming import plan_for_printing, scryfall_to_xmage_number
 from ..workers.worker import Worker
 from . import colors as C
@@ -30,10 +30,12 @@ from .deck_panel import DeckPanel
 from .history_page import HistoryPage
 from .settings_page import SettingsPage
 from .theme import _asset, apply_theme, confirm, styled_menu
-from .icons import card_icon, clock_icon, deck_icon, gear_icon
+from .icons import clock_icon, copy_icon, deck_icon, gear_icon
 from .titlebar import TitleBar
 
 log = logging.getLogger(__name__)
+
+NAV_ICON_X = 20   # x of the nav icons (3px bar + 16px padding + 1)
 ICON = {"valid": "EXISTS", "missing": "NEW   ", "invalid": "BROKEN"}
 
 
@@ -43,6 +45,54 @@ class PreviewLabel(QLabel):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.resized.emit()
+
+
+class CardRow(QWidget):
+    """Card preview on the left, info box on the right, side by side.
+
+    Both have the same height and top edge. The pair keeps an equal margin to the left and right, so it sits centred
+    under the search field. The card is inset inside its label so the drop shadow fits.
+
+    The row gets whatever height is left in the column and the card is never taller than that, so it can not slide
+    down under the text boxes below. Children are placed by hand (no layout) so their size never forces the row to
+    grow."""
+    SHADOW = 22                         # shadow room left/right of the card
+    PAD_T, PAD_B = 3, 32                # room above the card / shadow room below it
+    MARGIN_PCT, GAP_PCT = 0.048, 0.028  # side margin and card/box gap as a share of the row width
+    CARD_SHARE = 0.54                   # share of the width (without margins and gap) that the card gets
+
+    def __init__(self, preview: QWidget, box: QWidget):
+        super().__init__()
+        self.preview, self.box = preview, box
+        preview.setParent(self)
+        box.setParent(self)
+        self.aspect = 488 / 680         # width / height of a card
+        self.card_size = (200, 280)
+        preview.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setMinimumHeight(260)
+
+    def sizeHint(self):
+        return QSize(400, 400)
+
+    def fit(self):
+        wd, ht = max(self.width(), 300), self.height()
+        margin = max(int(wd * self.MARGIN_PCT), self.SHADOW + 2)
+        gap = max(int(wd * self.GAP_PCT), self.SHADOW + 2)
+        avail = wd - 2 * margin - gap
+        want = int(avail * self.CARD_SHARE / self.aspect)      # card height that the width allows
+        self.setMaximumHeight(want + self.PAD_T + self.PAD_B)  # no taller than needed: spare height goes to the text box
+        ch = min(want, ht - self.PAD_T - self.PAD_B)           # never taller than the row
+        ch = max(ch, 120)
+        cw = int(ch * self.aspect)
+        self.card_size = (cw, ch)
+        self.preview.setGeometry(margin - self.SHADOW, self.PAD_T, cw + 2 * self.SHADOW, ch + self.PAD_B)
+        bx = margin + cw + gap
+        self.box.setGeometry(bx, self.PAD_T, max(wd - margin - bx, 150), ch)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit()
 
 
 class MainWindow(QMainWindow):
@@ -160,33 +210,32 @@ class MainWindow(QMainWindow):
             self.nav[key] = b
             v.addWidget(b)
             return b
-        nav_button("deck", "Deck", True).clicked.connect(lambda: self.show_page("deck"))
-        nav_button("card", "Single card", False).clicked.connect(lambda: self.input.setFocus())
+        nav_button("deck", "Import", True).clicked.connect(lambda: self.show_page("deck"))
         nav_button("history", "History", True).clicked.connect(lambda: self.show_page("history"))
         nav_button("settings", "Settings", True).clicked.connect(lambda: self.show_page("settings"))
         self.btn_settings = self.nav["settings"]
         self.nav["deck"].setChecked(True)
         self._set_nav_icons()
-        v.addSpacing(26)
+        v.addStretch()   # pushes STATUS to the bottom
         s2 = QLabel("STATUS")
         s2.setObjectName("section")
-        s2.setContentsMargins(20, 0, 20, 10)
+        s2.setContentsMargins(NAV_ICON_X, 0, 20, 8)
         v.addWidget(s2)
-        self.st_dir, self.st_db, self.st_zip = QLabel(), QLabel(), QLabel()
-        for l in (self.st_dir, self.st_db, self.st_zip):
+        self.st_dir, self.st_db, self.st_zip, self.st_ver = QLabel(), QLabel(), QLabel(), QLabel()
+        for l in (self.st_ver, self.st_dir, self.st_db, self.st_zip):
             l.setTextFormat(Qt.RichText)
             l.setWordWrap(True)
-            l.setContentsMargins(20, 3, 20, 3)
+            l.setContentsMargins(NAV_ICON_X, 3, 20, 3)
             v.addWidget(l)
-        v.addStretch()
         return side
 
     def _set_nav_icons(self):
         col = C.ACCENT_TEXT
         self.nav["deck"].setIcon(deck_icon(col, 20))
-        self.nav["card"].setIcon(card_icon(col, 20))
         self.nav["settings"].setIcon(gear_icon(col, 20))
         self.nav["history"].setIcon(clock_icon(col, 20))
+        if hasattr(self, "btn_copy"):
+            self.btn_copy.setIcon(copy_icon(C.MUTED, 16))
         for b in self.nav.values():
             b.setIconSize(QSize(20, 20))
 
@@ -228,19 +277,28 @@ class MainWindow(QMainWindow):
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setContextMenuPolicy(Qt.CustomContextMenu)
         self.preview.customContextMenuRequested.connect(self.preview_menu)
-        self.preview.setMinimumSize(280, 330)
-        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-
+        
         box = QFrame()
         box.setObjectName("infobox")
-        box.setMinimumWidth(230)
         bv = QVBoxLayout(box)
         bv.setContentsMargins(20, 18, 20, 16)
         bv.setSpacing(8)
         self.lbl_name = QLabel("No card selected")
         self.lbl_name.setObjectName("cardname")
         self.lbl_name.setWordWrap(True)
-        bv.addWidget(self.lbl_name)
+        self.btn_copy = QToolButton()
+        self.btn_copy.setObjectName("copybtn")
+        self.btn_copy.setCursor(Qt.PointingHandCursor)
+        self.btn_copy.setToolTip("Copy card name")
+        self.btn_copy.setFixedSize(26, 26)
+        self.btn_copy.setIconSize(QSize(16, 16))
+        self.btn_copy.setIcon(copy_icon(C.MUTED, 16))
+        self.btn_copy.clicked.connect(self.copy_name)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(6)
+        name_row.addWidget(self.lbl_name, 1)
+        name_row.addWidget(self.btn_copy, 0, Qt.AlignTop)
+        bv.addLayout(name_row)
         self.lbl_note = QLabel("")
         self.lbl_note.setObjectName("muted")
         self.lbl_note.setWordWrap(True)
@@ -270,11 +328,8 @@ class MainWindow(QMainWindow):
         bv.addWidget(self.lbl_pos)
         bv.addWidget(self.btn_face)
 
-        mid = QHBoxLayout()
-        mid.setSpacing(20)
-        mid.addWidget(self.preview, 7)
-        mid.addWidget(box, 5)
-        v.addLayout(mid, 1)
+        self.card_row = CardRow(self.preview, box)
+        v.addWidget(self.card_row, 100)
 
         # text / controls below the preview
         nav = QHBoxLayout()
@@ -304,8 +359,8 @@ class MainWindow(QMainWindow):
         self.dest = QPlainTextEdit()
         self.dest.setReadOnly(True)
         self.dest.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-        self.dest.setFixedHeight(96)
-        v.addWidget(self.dest)
+        self.dest.setMinimumHeight(96)
+        v.addWidget(self.dest, 1)
 
         # progress (only visible while working) + download; messages go to the status bar
         self.status = QLabel()  # kept for say(); shown in the bottom bar, not here
@@ -359,10 +414,13 @@ class MainWindow(QMainWindow):
         self.st_dir.setText(mark(ok, "images dir ok" if ok else "images dir unusable"))
         z = zip_mode_warning(Path(self.settings.images_dir)) if ok else None
         self.st_zip.setText(f'<span style="color:{C.BAD}">!!</span> zip mode: ON (XMage ignores loose files)' if z
-                            else f'<span style="color:{C.MUTED}">zip mode: off</span>')
+                            else f'<span style="color:{C.OK}">OK</span> zip mode: off')
         self.st_zip.setToolTip(z or "")
         self.dir_status.setText(str(st.path) if ok else "Open settings to choose the XMage folder.")
         self.dir_ok = ok
+        ver = client_version(self.settings.client_dir)
+        self.st_ver.setText(f'<span style="color:{C.OK}">OK</span> XMage {ver}' if ver else
+                            f'<span style="color:{C.MUTED}">XMage version unknown</span>')
         self.update_db_status()
 
     def update_db_status(self):
@@ -689,10 +747,39 @@ class MainWindow(QMainWindow):
                    and any(f.status != "valid" for f in self.plan.files))
         self.btn_dl.setEnabled(can)
 
+    def local_image(self, face: int) -> Optional[QPixmap]:
+        """The card image from the XMage folder, if it is there and valid (no download needed)."""
+        plan = self.plan
+        if not plan or not plan.supported:
+            return None
+        for f in plan.files:
+            if f.face_index == face and f.status == "valid":
+                pm = QPixmap(str(f.path))
+                return None if pm.isNull() else pm
+        return None
+
+    def copy_name(self):
+        p = self.current_printing()
+        if p:
+            QGuiApplication.clipboard().setText(p.name)
+            self.say(f"Copied \"{p.name}\" to the clipboard.", C.OK)
+
+    def show_local(self, p: Printing):
+        """Show a card that is already in the XMage folder: info from the printing, image read from disk."""
+        self.resolution = Resolution([p], 0)
+        self.initial_id = p.id
+        self.rebuild_visible(keep_id=p.id)
+        self.say("Showing the image from your XMage folder.", C.OK)
+        self.show_current()
+
     def load_preview(self):
         p = self.current_printing()
         if not p or not p.faces:
             return
+        local = self.local_image(min(self.face, len(p.faces) - 1))
+        if local is not None:           # already on disk: read it from there instead of Scryfall
+            self._pix_token += 1        # drops any download still running for the previous card
+            return self._set_pix(local)
         uris = p.faces[min(self.face, len(p.faces) - 1)].image_uris
         url = uris.get("large") or uris.get("normal") or uris.get("small")
         if not url:
@@ -727,8 +814,12 @@ class MainWindow(QMainWindow):
         if pm.isNull():
             return self._set_text("Preview")
         self._cur_pm = pm
-        sz = self.preview.size()
-        s = pm.scaled(max(sz.width() - 44, 50), max(sz.height() - 52, 50), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        aspect = pm.width() / pm.height()
+        if abs(aspect - self.card_row.aspect) > 0.001:
+            self.card_row.aspect = aspect
+            self.card_row.fit()
+        cw, ch = self.card_row.card_size
+        s = pm.scaled(cw, ch, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         out = QPixmap(s.size())
         out.fill(Qt.transparent)
         p = QPainter(out)

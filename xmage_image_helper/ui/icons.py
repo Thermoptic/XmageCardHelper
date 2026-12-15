@@ -68,6 +68,21 @@ def gear_icon(color: str, size: int = 18) -> QIcon:
     return QIcon(_pm(size, d))
 
 
+def copy_icon(color: str, size: int = 18) -> QIcon:
+    """Two overlapping rounded squares: copy to clipboard."""
+    def d(p, n):
+        p.setPen(_pen(color, n, 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(0.30, 0.30, 0.50, 0.50), 0.09, 0.09)
+        path = QPainterPath()
+        path.moveTo(0.22, 0.66)
+        path.lineTo(0.22, 0.28)
+        path.quadTo(0.22, 0.20, 0.30, 0.20)
+        path.lineTo(0.66, 0.20)
+        p.drawPath(path)
+    return QIcon(_pm(size, d))
+
+
 def clock_icon(color: str, size: int = 18) -> QIcon:
     def d(p, n):
         p.setPen(_pen(color, n))

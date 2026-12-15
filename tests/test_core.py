@@ -254,3 +254,33 @@ def test_history_limits_per_kind(tmp_path):
     assert len(h.load("deck")) == MAX_PER_KIND and len(h.load("card")) == MAX_PER_KIND
     assert h.load("card")[0]["name"] == f"card{MAX_PER_KIND + 4}"
     assert "deck0" not in [d["name"] for d in h.load("deck")]
+
+
+def test_cardmarket_import(tmp_path):
+    from xmage_image_helper.services import cardmarket_import as cm
+    f = tmp_path / "a.csv"
+    f.write_text("idProduct;groupCount;price\n1;2;0.1\n2;1;0.2\n1;1;0.1\n;3;0\n", encoding="utf-8")
+    assert cm.read_articles(f) == [("1", 3), ("2", 1)]
+    class Fake:
+        def card_by_cardmarket(self, pid):
+            from xmage_image_helper.services.scryfall_client import ScryfallError
+            if pid == "2":
+                raise ScryfallError("not_found", "x")
+            return {"set": "tdm", "collector_number": "78", "name": "Desperate Measures"}
+    lines, missing = cm.to_deck_lines(cm.read_articles(f), Fake())
+    assert lines == ["3 [TDM:78] Desperate Measures"] and missing == ["2"]
+    bad = tmp_path / "b.csv"
+    bad.write_text("foo;bar\n1;2\n", encoding="utf-8")
+    import pytest
+    with pytest.raises(ValueError):
+        cm.read_articles(bad)
+
+
+def test_history_same_deck_replaces(tmp_path):
+    from xmage_image_helper.services.history_store import HistoryStore
+    h = HistoryStore(tmp_path / "h.json")
+    h.add("Cardmarket Import 2026-12-15", None, "1 A", 0, 1)
+    h.set_colors(None, "1 A", "UB")
+    h.add("Cardmarket Import 2026-12-15", None, "1 A", 1, 1)
+    items = h.load("deck")
+    assert len(items) == 1 and items[0]["images"] == 1 and items[0]["colors"] == "UB"

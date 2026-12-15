@@ -179,6 +179,24 @@ def validate_images_dir(path) -> DirStatus:
     return st
 
 
+def client_version(client_dir) -> Optional[str]:
+    """XMage version from lib/mage-client-<version>.jar (the highest one if several are present)."""
+    import re
+    if not client_dir:
+        return None
+    best = None
+    try:
+        for f in (Path(client_dir) / "lib").glob("mage-client-*.jar"):
+            m = re.fullmatch(r"mage-client-(\d+(?:\.\d+)*)\.jar", f.name)
+            if m:
+                key = tuple(int(x) for x in m.group(1).split("."))
+                if best is None or key > best[0]:
+                    best = (key, m.group(1))
+    except OSError:
+        return None
+    return best[1] if best else None
+
+
 def derive_client_dir(images_dir: Path) -> Optional[Path]:
     """<client>/plugins/images -> <client> when it has a db folder."""
     p = Path(images_dir)

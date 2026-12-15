@@ -82,6 +82,9 @@ class ScryfallClient:
         q = f"{API}/cards/{urllib.parse.quote(set_code.lower(), safe='')}/{urllib.parse.quote(number, safe='')}"
         return self._get_json(q)
 
+    def card_by_cardmarket(self, product_id: str) -> dict:
+        return self._get_json(f"{API}/cards/cardmarket/{urllib.parse.quote(str(product_id), safe='')}")
+
     def card_named(self, name: str, fuzzy: bool = False) -> dict:
         q = f"{API}/cards/named?{'fuzzy' if fuzzy else 'exact'}={urllib.parse.quote(name)}"
         return self._get_json(q, SEARCH_INTERVAL)

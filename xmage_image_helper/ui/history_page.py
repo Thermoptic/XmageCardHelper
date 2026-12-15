@@ -31,6 +31,8 @@ def _table(headers: list) -> QTableWidget:
     t.setFocusPolicy(Qt.NoFocus)
     t.setTextElideMode(Qt.ElideMiddle)
     t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    t.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+    t.verticalScrollBar().setSingleStep(24)
     t.verticalHeader().setVisible(False)
     t.verticalHeader().setDefaultSectionSize(48)
     t.setContextMenuPolicy(Qt.CustomContextMenu)
