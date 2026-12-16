@@ -47,12 +47,15 @@ class CardGrid(QAbstractScrollArea):
     activated = Signal(object)                 # double-click on a card (LibCard)
     context = Signal(object, QPoint)           # right-click on a card, global position
     selected = Signal(object)
+    external_drop = Signal(dict, object)       # a card dragged in from the Imports list: (card data, drop target or None)
     drop_request = Signal(object, object)      # custom view: (source (section, column, index), target dict)
 
     def __init__(self):
         super().__init__()
         self.setFrameShape(QAbstractScrollArea.NoFrame)
         self.viewport().setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
         self.verticalScrollBar().setSingleStep(48)
         self.tile_w = 170
         self.show_names = True
@@ -543,6 +546,33 @@ class CardGrid(QAbstractScrollArea):
             return
         self._press = None
         super().mouseReleaseEvent(e)
+
+    # ---- cards dragged in from the Imports list
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasFormat("application/x-xmage-helper-card"):
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasFormat("application/x-xmage-helper-card"):
+            e.acceptProposedAction()
+            if self._custom:
+                self._drop = self._drop_target(e.position().toPoint())
+                self.viewport().update()
+
+    def dragLeaveEvent(self, e):
+        self._drop = None
+        self.viewport().update()
+
+    def dropEvent(self, e):
+        import json
+        if not e.mimeData().hasFormat("application/x-xmage-helper-card"):
+            return
+        card = json.loads(bytes(e.mimeData().data("application/x-xmage-helper-card")).decode("utf-8"))
+        drop = self._drop_target(e.position().toPoint()) if self._custom else None
+        self._drop = None
+        self.viewport().update()
+        e.acceptProposedAction()
+        self.external_drop.emit(card, drop)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self._drag is not None:

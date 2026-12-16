@@ -17,7 +17,8 @@ from ..services.deck_parser import DeckEntry
 from ..services.deck_writer import Deck, DeckCard, read_dck, write_dck
 from ..services.xmage_directory import validate_images_dir
 from . import colors as C
-from .icons import maybe_icon, search_icon
+from .icons import imports_icon, maybe_icon, search_icon
+from .imports_panel import ImportsPanel
 from .maybeboard_panel import MaybePanel
 from ..services.maybeboard import Maybeboard
 from ..config.paths import app_data_dir
@@ -152,6 +153,15 @@ class DeckEditorPage(QFrame):
         self.b_maybe.setCursor(Qt.PointingHandCursor)
         self.b_maybe.clicked.connect(lambda _on: self.rail_toggle(1))
         rl_.addWidget(self.b_maybe)
+        self.b_imports = QToolButton()
+        self.b_imports.setObjectName("railbtn")
+        self.b_imports.setCheckable(True)
+        self.b_imports.setFixedSize(40, 40)
+        self.b_imports.setIconSize(QSize(22, 22))
+        self.b_imports.setToolTip("Imports")
+        self.b_imports.setCursor(Qt.PointingHandCursor)
+        self.b_imports.clicked.connect(lambda _on: self.rail_toggle(2))
+        rl_.addWidget(self.b_imports)
         rl_.addStretch()
         self.restyle()
         lay = QHBoxLayout(self)
@@ -245,6 +255,7 @@ class DeckEditorPage(QFrame):
         self.grid = CardGrid()
         self.grid.tile_w = 150
         self.grid.drop_request.connect(self._dropped)
+        self.grid.external_drop.connect(self._external_drop)
         self.grid.empty_text = "The deck is empty.\nSearch for cards on the right and add them."
         self.stats = QLabel("")
         self.stats.setObjectName("muted")
@@ -369,6 +380,10 @@ class DeckEditorPage(QFrame):
         self.right = QStackedWidget()               # the page behind the magnifier / maybeboard buttons
         self.right.addWidget(self.search_page)
         self.right.addWidget(self.maybe)
+        self.imports = ImportsPanel(self.main.history, Preview, self._maybe_path)
+        self.imports.add_to_deck.connect(self._maybe_add)
+        self.imports.download.connect(lambda c: self.download_art(c["name"], c["set"], c["number"]))
+        self.right.addWidget(self.imports)
 
     def _wire(self):
         self._search_timer = QTimer(self)
@@ -427,7 +442,7 @@ class DeckEditorPage(QFrame):
         if len(s.ed_split) == 2 and all(isinstance(x, int) and x > 0 for x in s.ed_split):
             self._open_sizes = list(s.ed_split)
             self.split.setSizes(s.ed_split)
-        self.right.setCurrentIndex(1 if s.ed_side == 1 else 0)
+        self.right.setCurrentIndex(s.ed_side if s.ed_side in (0, 1, 2) else 0)
         if not s.ed_search_open:
             self.set_search_open(False, animate=False)
         self.last_dir = s.ed_dir
@@ -444,6 +459,7 @@ class DeckEditorPage(QFrame):
     def restyle(self):
         self.b_search.setIcon(search_icon(C.ACCENT_TEXT, 22))
         self.b_maybe.setIcon(maybe_icon(C.ACCENT_TEXT, 22))
+        self.b_imports.setIcon(imports_icon(C.ACCENT_TEXT, 22))
 
     def rail_toggle(self, page: int):
         """A rail button: open its page, switch to it, or fold the panel in when it is already showing."""
@@ -453,11 +469,14 @@ class DeckEditorPage(QFrame):
         self.right.setCurrentIndex(page)
         if page == 1:
             self.maybe.reload()
+        elif page == 2:
+            self.imports.reload()
         self.set_search_open(True)
 
     def _sync_rail(self):
         self.b_search.setChecked(self._search_open and self.right.currentIndex() == 0)
         self.b_maybe.setChecked(self._search_open and self.right.currentIndex() == 1)
+        self.b_imports.setChecked(self._search_open and self.right.currentIndex() == 2)
 
     def set_search_open(self, on: bool, animate: bool = True):
         """Fold the right panel in (to the rail) or out, with a slide."""
@@ -535,6 +554,7 @@ class DeckEditorPage(QFrame):
         self.refresh_deck()
         self._result_selected()
         self.maybe.show_current()
+        self.imports.show_current()
 
     def _meta_for(self, dc: DeckCard) -> dict:
         """Details of a deck card: Scryfall data when you have the card, else XMage's own database."""
@@ -636,13 +656,17 @@ class DeckEditorPage(QFrame):
             card = next((x for x in self.lib.values() if lib._norm(x.name) == lib._norm(c["name"])), None)
         return card.path if card else None
 
+    def _external_drop(self, c: dict, drop):
+        """A card dragged from the Imports list onto the deck wall (onto the sideboard area = sideboard)."""
+        self._maybe_add(c, bool(drop and drop["sec"] == 1) or bool(c.get("side")))
+
     def _maybe_add(self, c: dict, side: bool):
         set_code, number = c["set"], c["number"]
         if not (set_code and number):
             got = self._resolver()(c["name"])
             if got:
                 set_code, number = got
-        self.deck.add(c["name"], set_code, number, 1, side)
+        self.deck.add(c["name"], set_code, number, max(int(c.get("qty", 1)), 1), side)
         self._touch()
 
     def result_menu(self, pos):

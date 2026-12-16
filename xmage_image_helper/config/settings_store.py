@@ -31,7 +31,7 @@ class Settings:
     ed_sort: str = "Name"
     ed_desc: bool = False
     ed_search_open: bool = True
-    ed_side: int = 0                  # which page of the right panel: 0 search, 1 maybeboard
+    ed_side: int = 0                  # which page of the right panel: 0 search, 1 maybeboard, 2 imports
     ed_split: list = field(default_factory=list)   # widths of the deck and search halves
     ed_dir: str = ""
 

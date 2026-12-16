@@ -128,6 +128,20 @@ def maybe_icon(color: str, size: int = 18) -> QIcon:
     return QIcon(_pm(size, d))
 
 
+def imports_icon(color: str, size: int = 18) -> QIcon:
+    """An inbox tray with a down arrow: imported lists."""
+    def d(p, n):
+        p.setPen(_pen(color, n, 1.8))
+        p.setBrush(Qt.NoBrush)
+        pg = QPolygonF([QPointF(0.1, 0.58), QPointF(0.28, 0.58), QPointF(0.36, 0.72), QPointF(0.64, 0.72),
+                        QPointF(0.72, 0.58), QPointF(0.9, 0.58), QPointF(0.9, 0.88), QPointF(0.1, 0.88)])
+        p.drawPolygon(pg)
+        p.drawLine(QPointF(0.5, 0.1), QPointF(0.5, 0.54))
+        p.drawLine(QPointF(0.34, 0.4), QPointF(0.5, 0.56))
+        p.drawLine(QPointF(0.66, 0.4), QPointF(0.5, 0.56))
+    return QIcon(_pm(size, d))
+
+
 def clock_icon(color: str, size: int = 18) -> QIcon:
     def d(p, n):
         p.setPen(_pen(color, n))
