@@ -489,6 +489,7 @@ class MainWindow(QMainWindow):
         self._set_nav_icons()
         self.refresh_dir_status()
         self.deck_panel.restyle()
+        self.editor_page.restyle()
         self.show_current()
 
     def _restore_window(self):

@@ -111,6 +111,9 @@ QTreeWidget::item:selected {{ background: {c.SEL}; color: {c.TEXT}; }}
 QTableWidget {{ background: {c.PANEL}; border: 1px solid {c.BORDER}; border-radius: 4px; outline: 0;
   selection-background-color: {c.SEL}; selection-color: {c.TEXT}; }}
 QTableWidget::item {{ padding: 2px 10px; border-bottom: 1px solid {c.BORDER}; }}
+QListWidget#maybelist {{ background: {c.PANEL}; border: 1px solid {c.BORDER}; border-radius: 4px; outline: 0; }}
+QListWidget#maybelist::item {{ padding: 8px 12px; border-bottom: 1px solid {c.BORDER}; color: {c.TEXT}; }}
+QListWidget#maybelist::item:selected {{ background: {c.SEL}; color: {c.TEXT}; }}
 QHeaderView::section {{ background: {c.HD}; color: #FFFFFF; border: 0; padding: 8px 10px; font-size: 9pt;
   font-weight: 700; text-align: left; }}
 QTableCornerButton::section {{ background: {c.HD}; border: 0; }}
@@ -118,6 +121,10 @@ QTableCornerButton::section {{ background: {c.HD}; border: 0; }}
 QProgressBar {{ background: {c.BORDER}; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {c.ACCENT}; border-radius: 3px; }}
 
+QFrame#rail {{ background: {c.PANEL}; border-left: 1px solid {c.BORDER}; }}
+QToolButton#railbtn {{ background: transparent; border: 0; border-radius: 8px; padding: 0; }}
+QToolButton#railbtn:hover {{ background: {c.SEL}; }}
+QToolButton#railbtn:checked {{ background: {c.SEL}; }}
 QLabel#fieldlabel {{ color: {c.MUTED}; font-size: 8pt; font-weight: 700; letter-spacing: 1px; }}
 QFrame#toolbar {{ background: {c.PANEL}; border: 1px solid {c.BORDER}; border-radius: 8px; }}
 QFrame#toolbar QLabel, QFrame#toolbar QWidget {{ background: transparent; }}

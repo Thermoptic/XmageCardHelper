@@ -380,3 +380,46 @@ def test_card_search_ranking():
                 yield XMageCard(n, "X", n, False)
     r, _ = cs.search(cs.build_catalog(Idx()), "bolt")
     assert [e.name for e in r] == ["Bolt", "Bolt Bend", "Abolt", "Lightning Bolt"]
+
+
+def test_deck_custom_layout(tmp_path):
+    from xmage_image_helper.services.deck_writer import Deck, write_dck, read_dck
+    d = Deck(name="L")
+    d.add("A", "ELD", "1", 2)
+    d.add("B", "ELD", "2", 1)
+    d.add("C", "ELD", "3", 1, side=True)
+    d.seed_layout([["ELD|1", "ELD|1"], ["ELD|2"]], [["ELD|3"]])
+    d.add("D", "ELD", "4", 1)                         # a new card opens its own column at the end
+    assert d.layout["main"] == [["ELD|1", "ELD|1"], ["ELD|2"], ["ELD|4"]]
+    d.add("A", "ELD", "1", 1)                         # another copy joins the column of the same card
+    assert d.layout["main"][0] == ["ELD|1", "ELD|1", "ELD|1"]
+    d.layout_move(False, 1, 0, False, 0, 1, False)    # B into column 0, between the A's
+    assert d.layout["main"] == [["ELD|1", "ELD|2", "ELD|1", "ELD|1"], ["ELD|4"]]
+    d.layout_move(False, 1, 0, False, 0, 0, True)     # D to a new first column; the others are pushed aside
+    assert d.layout["main"][0] == ["ELD|4"] and len(d.layout["main"]) == 2
+    d.layout_move(False, 0, 0, True, 0, 1, False)     # D moves to the sideboard
+    assert d.find("ELD|4").side == 1 and d.find("ELD|4").main == 0
+    assert d.layout["side"] == [["ELD|3", "ELD|4"]]
+    p = tmp_path / "l.dck"
+    write_dck(p, d)
+    text = p.read_text(encoding="utf-8")
+    assert "LAYOUT MAIN:(1,1)(NONE,false,50)|([ELD:1],[ELD:2],[ELD:1],[ELD:1])" in text
+    assert "LAYOUT SIDEBOARD:(1,1)(NONE,false,50)|([ELD:3],[ELD:4])" in text
+    r = read_dck(p)
+    assert r.layout == d.layout and r.main_count == 4 and r.side_count == 2
+    d.remove("ELD|2", False)
+    assert "ELD|2" not in sum(d.layout["main"], [])
+
+
+def test_maybeboard_store(tmp_path):
+    from xmage_image_helper.services.maybeboard import Maybeboard
+    p = tmp_path / "maybeboard.json"
+    m = Maybeboard(p)
+    assert m.add("Sol Ring", "c21", "263") and not m.add("sol ring")
+    m.add("Counterspell")
+    assert [c["name"] for c in Maybeboard(p).cards] == ["Sol Ring", "Counterspell"]
+    assert Maybeboard(p).cards[0]["set"] == "C21"
+    m.remove("SOL RING")
+    assert [c["name"] for c in Maybeboard(p).cards] == ["Counterspell"]
+    p.write_text("not json")
+    assert Maybeboard(p).cards == []

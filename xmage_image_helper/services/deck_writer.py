@@ -11,6 +11,10 @@ from typing import Optional
 
 from .deck_parser import parse_deck_text
 
+LAYOUT_RE = re.compile(r"^\s*LAYOUT\s+(\w+):\((\d+),(\d+)\)([^|]*)\|(.*)$", re.I | re.M)
+STACK_RE = re.compile(r"\(([^)]*)\)")
+STACK_ENTRY_RE = re.compile(r"\[(\w+[^:]*\w*):(\w+[\w*+-]*)\]")
+LAYOUT_SETTINGS = "(NONE,false,50)"     # XMage's own sort / separate-creatures / card-size setting for a layout
 NAME_RE = re.compile(r"^\s*NAME:(.*)$", re.I | re.M)
 AUTHOR_RE = re.compile(r"^\s*AUTHOR:(.*)$", re.I | re.M)
 
@@ -35,6 +39,8 @@ class Deck:
     name: str = ""
     author: str = ""
     cards: list = field(default_factory=list)      # [DeckCard], in the order they were added
+    # Custom layout: {"main": [[key, ...], ...], "side": [...]} = columns of cards, one key per copy. None = none.
+    layout: Optional[dict] = None
 
     # -- editing
     def find(self, key: str) -> Optional[DeckCard]:
@@ -51,6 +57,7 @@ class Deck:
         else:
             c.main = max(0, c.main + n)
         self._prune()
+        self.sync_layout()
         return c
 
     def move(self, key: str, to_side: bool, n: int = 1) -> None:
@@ -64,6 +71,7 @@ class Deck:
             n = min(n, c.side)
             c.side, c.main = c.side - n, c.main + n
         self._prune()
+        self.sync_layout()
 
     def remove(self, key: str, side: bool) -> None:
         c = self.find(key)
@@ -73,6 +81,80 @@ class Deck:
             else:
                 c.main = 0
         self._prune()
+        self.sync_layout()
+
+    # -- custom layout (columns of cards, as in XMage's own deck editor)
+    def _want(self, side: bool) -> dict:
+        return {c.key: (c.side if side else c.main) for c in self.cards if (c.side if side else c.main)}
+
+    def seed_layout(self, main_cols: list, side_cols: list) -> None:
+        self.layout = {"main": [list(c) for c in main_cols if c], "side": [list(c) for c in side_cols if c]}
+        self.sync_layout()
+
+    def sync_layout(self) -> None:
+        """Make the layout hold exactly the copies in the deck: extra copies go, new copies join the column of the
+        same card, or open a new column at the end."""
+        if self.layout is None:
+            return
+        for name, side in (("main", False), ("side", True)):
+            cols = self.layout.setdefault(name, [])
+            want = self._want(side)
+            have: dict = {}
+            for col in cols:
+                for k in col:
+                    have[k] = have.get(k, 0) + 1
+            for k, n in have.items():
+                extra = n - want.get(k, 0)
+                for ci in range(len(cols) - 1, -1, -1):
+                    while extra > 0 and k in cols[ci]:
+                        i = len(cols[ci]) - 1 - cols[ci][::-1].index(k)
+                        del cols[ci][i]
+                        extra -= 1
+            cols[:] = [c for c in cols if c]
+            have = {}
+            for col in cols:
+                for k in col:
+                    have[k] = have.get(k, 0) + 1
+            for dc in self.cards:
+                for _ in range(want.get(dc.key, 0) - have.get(dc.key, 0)):
+                    home = next((c for c in reversed(cols) if dc.key in c), None)
+                    if home is None:
+                        cols.append([dc.key])
+                    else:
+                        home.insert(len(home) - home[::-1].index(dc.key), dc.key)
+
+    def layout_move(self, s_side: bool, s_col: int, s_idx: int, d_side: bool, d_col: int, d_idx: int,
+                    new_col: bool) -> None:
+        """Move one card copy to another place in the layout: into a column at d_idx, or into a new column at d_col.
+        Moving it to the other area (main <-> sideboard) also moves the card there."""
+        if self.layout is None:
+            return
+        src = self.layout["side" if s_side else "main"]
+        key = src[s_col].pop(s_idx)
+        removed = not src[s_col]
+        if removed:
+            del src[s_col]
+        dst = self.layout["side" if d_side else "main"]
+        if d_side == s_side and removed and d_col > s_col:
+            d_col -= 1
+        if new_col:
+            dst.insert(min(max(d_col, 0), len(dst)), [key])
+        else:
+            if d_col >= len(dst):
+                dst.append([key])
+            else:
+                if d_side == s_side and d_col == s_col and d_idx > s_idx:
+                    d_idx -= 1
+                dst[d_col].insert(min(max(d_idx, 0), len(dst[d_col])), key)
+        if d_side != s_side:
+            c = self.find(key)
+            if c:
+                if d_side:
+                    c.main, c.side = c.main - 1, c.side + 1
+                else:
+                    c.side, c.main = c.side - 1, c.main + 1
+        self._prune()
+        self.sync_layout()
 
     def _prune(self) -> None:
         self.cards = [c for c in self.cards if c.main > 0 or c.side > 0]
@@ -92,10 +174,13 @@ class Deck:
     def resolve(self, resolver) -> list:
         """Give every card without a printing one, using resolver(name) -> (set, number) or None.
         Returns the cards that could not be resolved. Cards of the same name and printing are merged."""
+        remap = {}
         for c in self.unresolved():
             got = resolver(c.name)
             if got:
+                old = c.key
                 c.set_code, c.number = got[0].upper(), got[1]
+                remap[old] = c.key
         merged = []
         for c in self.cards:
             same = next((x for x in merged if x.key == c.key and c.set_code), None)
@@ -105,6 +190,9 @@ class Deck:
             else:
                 merged.append(c)
         self.cards = merged
+        if self.layout and remap:
+            for name in ("main", "side"):
+                self.layout[name] = [[remap.get(k, k) for k in col] for col in self.layout.get(name, [])]
         return self.unresolved()
 
     # -- file format
@@ -120,7 +208,19 @@ class Deck:
         for c in self.cards:
             if c.side:
                 out.append(self._line(c, c.side, True))
+        if self.layout is not None:
+            for name, label in (("main", "MAIN"), ("side", "SIDEBOARD")):
+                out.append(self._layout_line(label, self.layout.get(name, [])))
         return "\n".join(out) + "\n"
+
+    def _layout_line(self, label: str, cols: list) -> str:
+        names = {c.key: c for c in self.cards}
+        stacks = []
+        for col in cols:
+            entries = [f"[{names[k].set_code}:{names[k].number}]" for k in col if k in names and names[k].set_code]
+            if entries:
+                stacks.append("(" + ",".join(entries) + ")")
+        return f"LAYOUT {label}:({1 if stacks else 0},{len(stacks)}){LAYOUT_SETTINGS}|" + "".join(stacks)
 
     @staticmethod
     def _line(c: DeckCard, n: int, side: bool) -> str:
@@ -136,6 +236,17 @@ class Deck:
         d.author = m.group(1).strip() if m else ""
         for e in parse_deck_text(text):
             d.add(e.name, e.set_code or "", e.number or "", e.qty, e.sideboard)
+        found = {}
+        for m in LAYOUT_RE.finditer(text):
+            stacks = []
+            for st in STACK_RE.findall(m.group(5)):
+                keys = [f"{a.upper()}|{b.lower()}" for a, b in STACK_ENTRY_RE.findall(st)]
+                if keys:
+                    stacks.append(keys)
+            found["side" if m.group(1).upper() == "SIDEBOARD" else "main"] = stacks
+        if found:
+            d.layout = {"main": found.get("main", []), "side": found.get("side", [])}
+            d.sync_layout()
         return d
 
 

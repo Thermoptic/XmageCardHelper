@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 S = 2  # render at 2x for crisp edges
 
@@ -103,6 +103,28 @@ def editor_icon(color: str, size: int = 18) -> QIcon:
         p.drawRoundedRect(QRectF(0.12, 0.26, 0.50, 0.66), 0.07, 0.07)
         p.drawLine(QPointF(0.37, 0.49), QPointF(0.37, 0.69))
         p.drawLine(QPointF(0.27, 0.59), QPointF(0.47, 0.59))
+    return QIcon(_pm(size, d))
+
+
+def search_icon(color: str, size: int = 18) -> QIcon:
+    """A magnifying glass."""
+    def d(p, n):
+        p.setPen(_pen(color, n, 1.9))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(0.12, 0.12, 0.52, 0.52))
+        p.drawLine(QPointF(0.55, 0.55), QPointF(0.86, 0.86))
+    return QIcon(_pm(size, d))
+
+
+def maybe_icon(color: str, size: int = 18) -> QIcon:
+    """A bookmark with a small plus: the maybeboard."""
+    def d(p, n):
+        p.setPen(_pen(color, n, 1.8))
+        p.setBrush(Qt.NoBrush)
+        pg = QPolygonF([QPointF(0.24, 0.1), QPointF(0.76, 0.1), QPointF(0.76, 0.9), QPointF(0.5, 0.68), QPointF(0.24, 0.9)])
+        p.drawPolygon(pg)
+        p.drawLine(QPointF(0.5, 0.28), QPointF(0.5, 0.5))
+        p.drawLine(QPointF(0.39, 0.39), QPointF(0.61, 0.39))
     return QIcon(_pm(size, d))
 
 

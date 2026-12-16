@@ -4,11 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSlider, QSplitter, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..services import card_search as cs
 from ..services import deck_scanner as ds
@@ -17,14 +17,17 @@ from ..services.deck_parser import DeckEntry
 from ..services.deck_writer import Deck, DeckCard, read_dck, write_dck
 from ..services.xmage_directory import validate_images_dir
 from . import colors as C
-from .card_grid import CardGrid
+from .icons import maybe_icon, search_icon
+from .maybeboard_panel import MaybePanel
+from ..services.maybeboard import Maybeboard
+from ..config.paths import app_data_dir
+from .card_grid import CUSTOM, DEFAULT_VIEW, VIEWS, CardGrid
 from .database_page import GROUPS, _field
 from .theme import confirm, notify, styled_menu
 from .widgets import Combo
 
 PICK_GROUPS = [g for g in GROUPS if g != "Sections"]
 SIDEBOARD = "SIDEBOARD"
-CURVE_MAX = 7
 
 
 def _cost(c: str) -> str:
@@ -42,6 +45,7 @@ class Tile:
     path: Path | None
     meta: dict = field(default_factory=dict)
     mtime: float = 0.0
+    cost: str = ""
 
     @property
     def key(self) -> str:
@@ -50,40 +54,6 @@ class Tile:
     @property
     def label(self) -> str:
         return f"{self.set_code} #{self.number}" if self.set_code else "no printing"
-
-
-class Curve(QWidget):
-    """Mana curve: how many cards cost 0, 1, 2 ... 7+ (lands left out)."""
-
-    def __init__(self):
-        super().__init__()
-        self.values = [0] * (CURVE_MAX + 1)
-        self.setFixedHeight(76)
-
-    def set_values(self, v):
-        self.values = v
-        self.update()
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        n = len(self.values)
-        top = max(self.values) or 1
-        slot = w / n
-        f = QFont(self.font())
-        f.setPixelSize(11)
-        p.setFont(f)
-        for i, v in enumerate(self.values):
-            bh = (h - 30) * v / top
-            if v:
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(C.ACCENT))
-                p.drawRoundedRect(QRectF(i * slot + slot * 0.2, h - 18 - bh, slot * 0.6, bh), 3, 3)
-                p.setPen(QColor(C.TEXT))
-                p.drawText(QRectF(i * slot, h - 34 - bh, slot, 16), Qt.AlignCenter, str(v))
-            p.setPen(QColor(C.MUTED))
-            p.drawText(QRectF(i * slot, h - 16, slot, 16), Qt.AlignCenter, f"{i}+" if i == n - 1 else str(i))
 
 
 class Preview(QLabel):
@@ -138,9 +108,10 @@ class DeckEditorPage(QFrame):
         self.sel_tile = None
         self._downloading = False
 
+        self.maybeboard = Maybeboard(app_data_dir() / "maybeboard.json")
         self._build_left()
         self._build_right()
-        split = QSplitter(Qt.Horizontal)
+        self.split = split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
         split.setHandleWidth(1)
         split.addWidget(self.left)
@@ -149,9 +120,46 @@ class DeckEditorPage(QFrame):
         split.setStretchFactor(1, 2)
         split.setSizes([780, 520])
         self.right.setMinimumWidth(430)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 22, 24, 18)
-        lay.addWidget(split)
+        self._open_sizes = [780, 520]       # the widths to come back to when the search panel is opened again
+        self._search_open = True
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(240)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._anim_step)
+        self._anim.finished.connect(self._anim_done)
+        # icon rail on the right edge of the window: one button that folds the search panel in and out
+        self.rail = QFrame()
+        self.rail.setObjectName("rail")
+        self.rail.setFixedWidth(56)
+        rl_ = QVBoxLayout(self.rail)
+        rl_.setContentsMargins(8, 14, 8, 14)
+        self.b_search = QToolButton()
+        self.b_search.setObjectName("railbtn")
+        self.b_search.setCheckable(True)
+        self.b_search.setChecked(True)
+        self.b_search.setFixedSize(40, 40)
+        self.b_search.setIconSize(QSize(22, 22))
+        self.b_search.setToolTip("Search cards")
+        self.b_search.setCursor(Qt.PointingHandCursor)
+        self.b_search.clicked.connect(lambda _on: self.rail_toggle(0))
+        rl_.addWidget(self.b_search)
+        self.b_maybe = QToolButton()
+        self.b_maybe.setObjectName("railbtn")
+        self.b_maybe.setCheckable(True)
+        self.b_maybe.setFixedSize(40, 40)
+        self.b_maybe.setIconSize(QSize(22, 22))
+        self.b_maybe.setToolTip("Maybeboard")
+        self.b_maybe.setCursor(Qt.PointingHandCursor)
+        self.b_maybe.clicked.connect(lambda _on: self.rail_toggle(1))
+        rl_.addWidget(self.b_maybe)
+        rl_.addStretch()
+        self.restyle()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(24, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(split, 1)
+        lay.addWidget(self.rail)
+        split.setContentsMargins(0, 22, 14, 18)
         self._wire()
         self._sel_changed()
         self.refresh_deck()
@@ -175,7 +183,21 @@ class DeckEditorPage(QFrame):
             fb.addWidget(b)
         self.file_lbl = QLabel("")
         self.file_lbl.setObjectName("muted")
+        self.b_dlall = QPushButton("Download Cards")
+        self.b_dlall.setToolTip("Download the images of every card in this deck that you do not have yet")
+        self.b_refresh = QPushButton("Refresh")
+        self.b_refresh.setToolTip("Read the images in your XMage folder again")
+        for b in (self.b_dlall, self.b_refresh):
+            b.setFixedHeight(34)
+        fl = QHBoxLayout()
+        fl.setSpacing(8)
+        fl.addWidget(self.file_lbl, 1)
+        fl.addWidget(self.b_dlall)
+        fl.addWidget(self.b_refresh)
 
+        self.c_view = Combo()
+        self.c_view.addItems(VIEWS)
+        self.c_view.setCurrentText(DEFAULT_VIEW)
         self.c_group = Combo()
         self.c_group.addItems(PICK_GROUPS)
         self.c_sort = Combo()
@@ -185,7 +207,7 @@ class DeckEditorPage(QFrame):
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(90, 300)
         self.slider.setValue(150)
-        for w in (self.c_group, self.c_sort, self.b_order, self.slider):
+        for w in (self.c_view, self.c_group, self.c_sort, self.b_order, self.slider):
             w.setFixedHeight(40)
         self.b_order.setFixedWidth(120)
         bar = QFrame()
@@ -199,11 +221,13 @@ class DeckEditorPage(QFrame):
         sb.setSpacing(8)
         sb.addWidget(self.c_sort, 1)
         sb.addWidget(self.b_order)
-        g.addWidget(_field("GROUP BY", self.c_group), 0, 0)
-        g.addWidget(_field("SORT BY", sort_box), 0, 1)
-        g.addWidget(_field("CARD SIZE", self.slider), 0, 2)
-        for i in range(3):
-            g.setColumnStretch(i, 1)
+        g.addWidget(_field("VIEW", self.c_view), 0, 0)
+        g.addWidget(_field("GROUP BY", self.c_group), 0, 1)
+        g.addWidget(_field("SORT BY", sort_box), 1, 0)
+        g.addWidget(_field("CARD SIZE", self.slider), 1, 1)
+        g.setVerticalSpacing(10)
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(1, 1)
 
         self.b_plus = QPushButton("+1")
         self.b_minus = QPushButton("−1")
@@ -220,10 +244,10 @@ class DeckEditorPage(QFrame):
 
         self.grid = CardGrid()
         self.grid.tile_w = 150
+        self.grid.drop_request.connect(self._dropped)
         self.grid.empty_text = "The deck is empty.\nSearch for cards on the right and add them."
         self.stats = QLabel("")
         self.stats.setObjectName("muted")
-        self.curve = Curve()
 
         self.left = QWidget()
         ll = QVBoxLayout(self.left)
@@ -233,12 +257,11 @@ class DeckEditorPage(QFrame):
         t.setObjectName("section")
         ll.addWidget(t)
         ll.addLayout(fb)
-        ll.addWidget(self.file_lbl)
+        ll.addLayout(fl)
         ll.addWidget(bar)
         ll.addLayout(row)
         ll.addWidget(self.grid, 1)
         ll.addWidget(self.stats)
-        ll.addWidget(self.curve)
 
     def _build_right(self):
         self.search = QLineEdit()
@@ -315,8 +338,8 @@ class DeckEditorPage(QFrame):
         row2.addWidget(self.b_add)
         row2.addWidget(self.b_addsb)
 
-        self.right = QWidget()
-        rl = QVBoxLayout(self.right)
+        self.search_page = QWidget()
+        rl = QVBoxLayout(self.search_page)
         rl.setContentsMargins(12, 0, 0, 0)
         rl.setSpacing(10)
         t = QLabel("SEARCH ALL CARDS")
@@ -340,6 +363,13 @@ class DeckEditorPage(QFrame):
         rl.addWidget(_field("PRINTING", self.c_print))
         rl.addLayout(row2)
 
+        self.maybe = MaybePanel(self.maybeboard, Preview, self._maybe_path)
+        self.maybe.add_to_deck.connect(self._maybe_add)
+        self.maybe.download.connect(lambda c: self.download_art(c["name"], c["set"], c["number"]))
+        self.right = QStackedWidget()               # the page behind the magnifier / maybeboard buttons
+        self.right.addWidget(self.search_page)
+        self.right.addWidget(self.maybe)
+
     def _wire(self):
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -356,11 +386,14 @@ class DeckEditorPage(QFrame):
         self.b_add.clicked.connect(lambda: self.add_result(False))
         self.b_addsb.clicked.connect(lambda: self.add_result(True))
         self.b_dl.clicked.connect(self.download_art)
+        self.b_dlall.clicked.connect(self.download_missing)
+        self.b_refresh.clicked.connect(self.reread_images)
 
         self._regroup = QTimer(self)
         self._regroup.setSingleShot(True)
         self._regroup.setInterval(100)
         self._regroup.timeout.connect(self.refresh_deck)
+        self.c_view.currentIndexChanged.connect(lambda *_: self._view_changed())
         self.c_group.currentIndexChanged.connect(lambda *_: self._regroup.start())
         self.c_sort.currentIndexChanged.connect(lambda *_: self._regroup.start())
         self.b_order.toggled.connect(self._order)
@@ -385,10 +418,97 @@ class DeckEditorPage(QFrame):
         self.grid.tile_w = self.slider.value()
         if s.ed_group in PICK_GROUPS:
             self.c_group.setCurrentText(s.ed_group)
+        if s.ed_view in VIEWS:
+            self.c_view.setCurrentText(s.ed_view)
+            self._view_changed()
+        if s.ed_sort in lib.SORTS:
+            self.c_sort.setCurrentText(s.ed_sort)
+        self.b_order.setChecked(s.ed_desc)
+        if len(s.ed_split) == 2 and all(isinstance(x, int) and x > 0 for x in s.ed_split):
+            self._open_sizes = list(s.ed_split)
+            self.split.setSizes(s.ed_split)
+        self.right.setCurrentIndex(1 if s.ed_side == 1 else 0)
+        if not s.ed_search_open:
+            self.set_search_open(False, animate=False)
         self.last_dir = s.ed_dir
 
     def store_prefs(self, s):
         s.ed_tile, s.ed_group, s.ed_dir = self.slider.value(), self.c_group.currentText(), self.last_dir
+        s.ed_view = self.c_view.currentText()
+        s.ed_sort, s.ed_desc = self.c_sort.currentText(), self.b_order.isChecked()
+        sizes = self.split.sizes()
+        s.ed_split = [int(x) for x in (sizes if self._search_open and sizes[1] > 0 else self._open_sizes)]
+        s.ed_search_open = self._search_open
+        s.ed_side = self.right.currentIndex()
+
+    def restyle(self):
+        self.b_search.setIcon(search_icon(C.ACCENT_TEXT, 22))
+        self.b_maybe.setIcon(maybe_icon(C.ACCENT_TEXT, 22))
+
+    def rail_toggle(self, page: int):
+        """A rail button: open its page, switch to it, or fold the panel in when it is already showing."""
+        if self._search_open and self.right.currentIndex() == page:
+            self.set_search_open(False)
+            return
+        self.right.setCurrentIndex(page)
+        if page == 1:
+            self.maybe.reload()
+        self.set_search_open(True)
+
+    def _sync_rail(self):
+        self.b_search.setChecked(self._search_open and self.right.currentIndex() == 0)
+        self.b_maybe.setChecked(self._search_open and self.right.currentIndex() == 1)
+
+    def set_search_open(self, on: bool, animate: bool = True):
+        """Fold the right panel in (to the rail) or out, with a slide."""
+        self._anim.stop()
+        sizes = self.split.sizes()
+        total = max(sum(sizes), 1)
+        if on == self._search_open:
+            self._sync_rail()
+            return
+        if on:
+            start = 0 if self.right.isHidden() else sizes[1]
+            self.right.setMinimumWidth(0)
+            self.right.show()
+            end = max(self._open_sizes[1], 430)
+        else:
+            if sizes[1] > 0:
+                self._open_sizes = sizes
+            self.right.setMinimumWidth(0)
+            start, end = sizes[1], 0
+        self._search_open = on
+        self._sync_rail()
+        if not animate:
+            self._anim_step(end)
+            self._anim_done()
+            return
+        self._anim.setStartValue(float(start))
+        self._anim.setEndValue(float(end))
+        self._anim.start()
+
+    def _anim_step(self, v):
+        w = int(v)
+        total = max(sum(self.split.sizes()), 1)
+        self.split.setSizes([max(total - w, 0), w])
+
+    def _anim_done(self):
+        if self._search_open:
+            self.right.setMinimumWidth(430)
+        else:
+            self.right.hide()
+
+    def _view_changed(self):
+        v = self.c_view.currentText()
+        self.grid.set_view(v)
+        self.slider.setEnabled(not v.startswith("Text"))      # the list views have no card size
+        custom = v == CUSTOM
+        self.c_group.setEnabled(not custom)                    # the custom view is arranged by hand
+        self.c_sort.setEnabled(not custom)
+        self.b_order.setEnabled(not custom)
+        if custom and self.deck.layout is None:
+            self._seed_layout()
+        self.refresh_deck()
 
     def _order(self, on: bool):
         self.b_order.setText("Descending" if on else "Ascending")
@@ -414,6 +534,7 @@ class DeckEditorPage(QFrame):
         self.owned_names = {lib._norm(c.name) for c in self.all_cards}
         self.refresh_deck()
         self._result_selected()
+        self.maybe.show_current()
 
     def _meta_for(self, dc: DeckCard) -> dict:
         """Details of a deck card: Scryfall data when you have the card, else XMage's own database."""
@@ -504,6 +625,26 @@ class DeckEditorPage(QFrame):
         self.deck.add(self.cur.name, p.set_code, p.card_number, 1, side)
         self._touch()
 
+    def maybeboard_add(self, name: str, set_code: str, number: str):
+        new = self.maybeboard.add(name, set_code, number)
+        self.maybe.reload(select=name)
+        self.main.say(f"{name} added to the Maybeboard." if new else f"{name} is already in the Maybeboard.")
+
+    def _maybe_path(self, c: dict):
+        card = self.lib.get(f"{c['set'].upper()}|{c['number'].lower()}") if c["set"] and c["number"] else None
+        if card is None:                                  # no printing known: any printing you have an image for
+            card = next((x for x in self.lib.values() if lib._norm(x.name) == lib._norm(c["name"])), None)
+        return card.path if card else None
+
+    def _maybe_add(self, c: dict, side: bool):
+        set_code, number = c["set"], c["number"]
+        if not (set_code and number):
+            got = self._resolver()(c["name"])
+            if got:
+                set_code, number = got
+        self.deck.add(c["name"], set_code, number, 1, side)
+        self._touch()
+
     def result_menu(self, pos):
         it = self.table.itemAt(pos)
         if it is None:
@@ -516,6 +657,7 @@ class DeckEditorPage(QFrame):
         menu = styled_menu(self)
         a_add = menu.addAction("Add to deck")
         a_sb = menu.addAction("Add to sideboard")
+        a_mb = menu.addAction("Add to Maybeboard")
         a_dl = None
         if f"{p.set_code}|{p.card_number.lower()}" not in self.lib:
             menu.addSeparator()
@@ -525,6 +667,8 @@ class DeckEditorPage(QFrame):
             self.add_result(False)
         elif ch is a_sb:
             self.add_result(True)
+        elif ch is a_mb:
+            self.maybeboard_add(self.cur.name, p.set_code, p.card_number)
         elif a_dl is not None and ch is a_dl:
             self.download_art()
 
@@ -567,6 +711,82 @@ class DeckEditorPage(QFrame):
             m.say(f"Download failed: {e}", C.BAD)
             self._show_preview()
         m.run(work, done, fail, on_progress=lambda i, n, msg: None)
+
+    def reread_images(self):
+        db = self.main.database_page
+        if db._busy:
+            return
+        self.main.say("Reading your image folder…")
+        db.refresh()
+
+    def missing_cards(self) -> list:
+        """[(name, set, number)] of the deck's cards that have no image yet (one per printing)."""
+        resolve, out, seen = self._resolver(), [], set()
+        for dc in self.deck.cards:
+            set_code, number = dc.set_code, dc.number
+            if not (set_code and number):
+                got = resolve(dc.name)
+                if not got:
+                    continue
+                set_code, number = got
+            key = f"{set_code.upper()}|{number.lower()}"
+            if key in self.lib or key in seen:
+                continue
+            seen.add(key)
+            out.append((dc.name, set_code.upper(), number))
+        return out
+
+    def download_missing(self):
+        m = self.main
+        if self._downloading:
+            return
+        if not validate_images_dir(m.settings.images_dir).ok:
+            notify(self, "Download Cards", "Choose the XMage images folder in Settings first.")
+            return
+        todo = self.missing_cards()
+        if not todo:
+            notify(self, "Download Cards", "Every card in this deck already has an image.")
+            return
+        n = len(todo)
+        if not confirm(self, "Download Cards",
+                       f"{n} card{'s' if n != 1 else ''} in this deck have no image in your XMage folder.\n\n"
+                       f"Downloading will fetch {n} image{'s' if n != 1 else ''} from Scryfall and save "
+                       f"{'them' if n != 1 else 'it'} in your XMage images folder. This can take a few minutes.\n\n"
+                       "Do you want to download them now?"):
+            return
+        images_dir, quality = Path(m.settings.images_dir), m.settings.quality
+        self._downloading = True
+        for b in (self.b_dlall, self.b_refresh, self.b_dl):
+            b.setEnabled(False)
+        m.set_busy(True)
+        m.say(f"Downloading {n} cards…")
+
+        def work(progress):
+            entries = [DeckEntry(1, name, sc, num) for name, sc, num in todo]
+            items = ds.scan(entries, m.index, images_dir, m.client, quality)
+            return ds.download_missing(items, images_dir, m.client, progress=progress)
+
+        def finish():
+            self._downloading = False
+            for b in (self.b_dlall, self.b_refresh):
+                b.setEnabled(True)
+            m.set_busy(False)
+            m.refresh_dir_status()
+            m.database_page.refresh()           # re-reads the folder; _library_loaded then shows the new images
+            self._show_preview()
+
+        def done(res):
+            if res["failed"]:
+                m.say(f"Saved {len(res['saved'])} file(s); {len(res['failed'])} failed: "
+                      + "; ".join(x for _, x in res["failed"][:3]), C.BAD)
+            else:
+                m.say(f"Downloaded {len(res['saved'])} file(s).", C.OK)
+            finish()
+
+        def fail(e):
+            m.say(f"Download failed: {e}", C.BAD)
+            finish()
+        m.run(work, done, fail, on_progress=lambda i, k, msg: m.say(msg))
 
     def download_tile(self, t):
         set_code, number = t.set_code, t.number
@@ -624,6 +844,14 @@ class DeckEditorPage(QFrame):
         super().keyPressEvent(e)
 
     # ------------------------------------------------------------ the deck wall (left side)
+    def _cost_of(self, dc: DeckCard) -> str:
+        idx = self.main.index
+        if idx is None:
+            return ""
+        rows = idx.lookup(dc.set_code, dc.number) if dc.set_code else []
+        x = next((r for r in rows if r.name == dc.name), None) or (idx.by_name(dc.name) or [None])[0]
+        return _cost(x.mana_cost) if x else ""
+
     def _tiles(self):
         main, side = [], []
         for dc in self.deck.cards:
@@ -632,11 +860,50 @@ class DeckEditorPage(QFrame):
                 if n:
                     lst.append((Tile(dc.key, is_side, dc.name, dc.set_code, dc.number,
                                      card.path if card else None, self._meta_for(dc),
-                                     card.mtime if card else 0.0), n))
+                                     card.mtime if card else 0.0, self._cost_of(dc)), n))
         return main, side
+
+    def _seed_layout(self):
+        """First time in the custom view: start from how the cards are stacked now (one column per card)."""
+        main, side = self._tiles()
+        groups = lib.group_cards([t for t, _ in main], self.c_group.currentText(), self.c_sort.currentText(),
+                                 self.b_order.isChecked())
+        counts = {t.dkey: n for t, n in main}
+        cols = [[t.dkey] * counts[t.dkey] for _, items in groups for t in items]
+        scols = [[t.dkey] * n for t, n in sorted(side, key=lambda x: x[0].name.lower())]
+        self.deck.seed_layout(cols, scols)
+
+    def _custom_sections(self, main, side):
+        tiles = {(t.dkey, False): t for t, _ in main}
+        tiles.update({(t.dkey, True): t for t, _ in side})
+        out = []
+        for title, name, is_side in (("Main deck", "main", False), (SIDEBOARD, "side", True)):
+            cols = [[tiles[(k, is_side)] for k in col if (k, is_side) in tiles] for col in self.deck.layout.get(name, [])]
+            out.append({"title": title, "side": is_side, "cols": [c for c in cols if c]})
+        return out
+
+    def _dropped(self, src, drop):
+        """A card was dragged to a new place in the custom view."""
+        s_sec, s_col, s_idx = src
+        self.deck.layout_move(bool(s_sec), s_col, s_idx, bool(drop["sec"]), drop["col"], drop["idx"], drop["new"])
+        self.dirty = True
+        self.refresh_deck()
 
     def refresh_deck(self):
         main, side = self._tiles()
+        if self.c_view.currentText() == CUSTOM:
+            if self.deck.layout is None:
+                self._seed_layout()
+            keep = self.sel_tile.key if self.sel_tile else None
+            secs = self._custom_sections(main, side)
+            self.grid.counts = {}
+            self.grid.sel = next((t for sec in secs for col in sec["cols"] for t in col if t.key == keep), None)
+            self.sel_tile = self.grid.sel
+            self.grid.set_custom(secs)
+            self._sel_changed()
+            self._stats(main)
+            self._title()
+            return
         keep = self.sel_tile.key if self.sel_tile else None
         groups = lib.group_cards([t for t, _ in main], self.c_group.currentText(), self.c_sort.currentText(),
                                  self.b_order.isChecked())
@@ -645,20 +912,15 @@ class DeckEditorPage(QFrame):
         self.grid.counts = {t.key: n for t, n in main + side}
         self.grid.sel = next((t for _, items in groups for t in items if t.key == keep), None)
         self.sel_tile = self.grid.sel
-        self.grid.set_groups(groups)
+        self.grid.set_groups(groups, keep_scroll=True)
         self._sel_changed()
         self._stats(main)
         self._title()
 
     def _stats(self, main):
-        curve = [0] * (CURVE_MAX + 1)
         colors = set()
         for t, n in main:
             colors.update(t.meta.get("color_identity") or [])
-            if "Land" in (t.meta.get("type_line") or ""):
-                continue
-            curve[min(int(t.meta.get("cmc") or 0), CURVE_MAX)] += n
-        self.curve.set_values(curve)
         ci = "".join(x for x in "WUBRG" if x in colors) or "-"
         miss = sum(dc.main + dc.side for dc in self.deck.cards if dc.key not in self.lib)
         extra = f"   ·   {miss} without image" if miss else ""
@@ -684,6 +946,7 @@ class DeckEditorPage(QFrame):
         a_mv = menu.addAction("Move one to main deck" if t.side else "Move one to sideboard")
         a_rm = menu.addAction("Remove all")
         menu.addSeparator()
+        a_mb = menu.addAction("Move to Maybeboard")
         a_big = menu.addAction("Show larger") if t.path else None
         a_dl = menu.addAction("Download Card") if t.path is None else None
         a_nm = menu.addAction("Copy card name")
@@ -695,6 +958,9 @@ class DeckEditorPage(QFrame):
         elif ch is a_mv:
             self.move_selected()
         elif ch is a_rm:
+            self.remove_selected()
+        elif ch is a_mb:
+            self.maybeboard_add(t.name, t.set_code, t.number)
             self.remove_selected()
         elif a_dl is not None and ch is a_dl:
             self.download_tile(t)
@@ -749,6 +1015,8 @@ class DeckEditorPage(QFrame):
         self.name.setText(deck.name)
         self.name.blockSignals(False)
         self.dirty = False
+        if deck.layout is not None and self.c_view.currentText() != CUSTOM:
+            self.c_view.setCurrentText(CUSTOM)          # a deck saved with a custom layout opens the way you left it
         self.refresh_deck()
 
     def _resolver(self):

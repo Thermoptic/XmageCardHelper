@@ -27,6 +27,12 @@ class Settings:
     db_desc: bool = False
     ed_tile: int = 150       # Deck Editor: card size, grouping, last folder
     ed_group: str = "Type"
+    ed_view: str = "Image Grid"
+    ed_sort: str = "Name"
+    ed_desc: bool = False
+    ed_search_open: bool = True
+    ed_side: int = 0                  # which page of the right panel: 0 search, 1 maybeboard
+    ed_split: list = field(default_factory=list)   # widths of the deck and search halves
     ed_dir: str = ""
 
 
