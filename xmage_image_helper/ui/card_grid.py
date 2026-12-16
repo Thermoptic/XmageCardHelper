@@ -55,6 +55,9 @@ class CardGrid(QAbstractScrollArea):
         self.setFrameShape(QAbstractScrollArea.NoFrame)
         self.viewport().setAttribute(Qt.WA_OpaquePaintEvent, True)
         self.setAcceptDrops(True)
+        self.viewport().setMouseTracking(True)
+        self._hover = None                     # (section, item) of a stacked card lifted to full view while the mouse is on it
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self._set_hover(None))
         self.viewport().setAcceptDrops(True)
         self.verticalScrollBar().setSingleStep(48)
         self.tile_w = 170
@@ -327,6 +330,8 @@ class CardGrid(QAbstractScrollArea):
             for n_, (card, r) in enumerate(sec["items"]):
                 if r.bottom() + self.label_h < top or r.top() > bottom:
                     continue
+                if self._hover == (self._secs.index(sec), n_) and not self._drag:
+                    continue                          # painted last, on top
                 dim = (self._drag is not None and self._drag["src"][0] == self._secs.index(sec)
                        and self._drag["src"][1:] == sec["pos"][n_])
                 if dim:
@@ -337,6 +342,12 @@ class CardGrid(QAbstractScrollArea):
                     self._paint_tile(p, card, r, radius, small, bold)
                 if dim:
                     p.setOpacity(1.0)
+            if self._hover is not None and not self._drag and self._secs[self._hover[0]] is sec:
+                card, r = sec["items"][self._hover[1]]
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(0, 0, 0, 70))
+                p.drawRoundedRect(r.adjusted(-2, 0, 4, 5), radius, radius)
+                self._paint_tile(p, card, r, radius, small, bold)
             if self._stacks and self.sel is not None and not self._drag:
                 for card, r in sec["items"]:           # the selection outline goes on top of the overlapping cards
                     if card is self.sel and not (r.bottom() < top or r.top() > bottom):
@@ -431,9 +442,37 @@ class CardGrid(QAbstractScrollArea):
             p.drawText(QRectF(r.x(), r.bottom() + 21, w, 16), Qt.AlignLeft | Qt.AlignVCenter, card.label)
 
     # ------------------------------------------------------------ mouse
+    def _set_hover(self, h):
+        if h != self._hover:
+            self._hover = h
+            self.viewport().update()
+
+    def _raised_at(self, x, y):
+        """The lifted card, when the point is on it (it covers the cards in front of it)."""
+        if self._hover is None:
+            return None
+        si, n_ = self._hover
+        if si < len(self._secs) and n_ < len(self._secs[si]["items"]) and self._secs[si]["items"][n_][1].contains(x, y):
+            return self._hover
+        return None
+
+    def _top_item_at(self, x, y):
+        for si, sec in enumerate(self._secs):
+            for n_ in range(len(sec["items"]) - 1, -1, -1):
+                if sec["items"][n_][1].contains(x, y):
+                    return (si, n_)
+        return None
+
+    def leaveEvent(self, e):
+        self._set_hover(None)
+        super().leaveEvent(e)
+
     def _hit(self, pos: QPoint):
         """('header', title) / ('card', card) / None for a viewport position."""
         x, y = pos.x(), pos.y() + self.verticalScrollBar().value()
+        up = self._raised_at(x, y)
+        if up is not None:
+            return ("card", self._secs[up[0]]["items"][up[1]][0])
         for sec in self._secs:
             flow = self._text or self._stacks
             sx, sw = sec.get("x", MARGIN), sec.get("w", self.viewport().width())
@@ -452,11 +491,8 @@ class CardGrid(QAbstractScrollArea):
     def _locate(self, pos: QPoint):
         """(section index, column, index) of the card under a viewport position, or None."""
         x, y = pos.x(), pos.y() + self.verticalScrollBar().value()
-        for si, sec in enumerate(self._secs):
-            for n_ in range(len(sec["items"]) - 1, -1, -1):
-                if sec["items"][n_][1].contains(x, y):
-                    return (si,) + sec["pos"][n_]
-        return None
+        hit = self._raised_at(x, y) or self._top_item_at(x, y)
+        return (hit[0],) + self._secs[hit[0]]["pos"][hit[1]] if hit else None
 
     def _drop_target(self, pos: QPoint):
         """Where a card dropped at this viewport position would go: into a column, or into a new column."""
@@ -522,6 +558,9 @@ class CardGrid(QAbstractScrollArea):
         self.viewport().update()
 
     def mouseMoveEvent(self, e):
+        if self._stacks and not (e.buttons() & Qt.LeftButton) and self._drag is None:
+            x, y = e.position().x(), e.position().y() + self.verticalScrollBar().value()
+            self._set_hover(self._raised_at(x, y) or self._top_item_at(x, y))
         if self._custom and (e.buttons() & Qt.LeftButton):
             pos = e.position().toPoint()
             if self._drag is None and self._press is not None:

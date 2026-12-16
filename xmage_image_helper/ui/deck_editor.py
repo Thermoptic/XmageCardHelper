@@ -658,15 +658,19 @@ class DeckEditorPage(QFrame):
 
     def _external_drop(self, c: dict, drop):
         """A card dragged from the Imports list onto the deck wall (onto the sideboard area = sideboard)."""
-        self._maybe_add(c, bool(drop and drop["sec"] == 1) or bool(c.get("side")))
+        self._maybe_add(c, bool(drop and drop["sec"] == 1) if drop else bool(c.get("side")), drop)
 
-    def _maybe_add(self, c: dict, side: bool):
+    def _maybe_add(self, c: dict, side: bool, drop=None):
         set_code, number = c["set"], c["number"]
         if not (set_code and number):
             got = self._resolver()(c["name"])
             if got:
                 set_code, number = got
-        self.deck.add(c["name"], set_code, number, max(int(c.get("qty", 1)), 1), side)
+        qty = max(int(c.get("qty", 1)), 1)
+        if drop and self.deck.layout is not None and set_code and number:
+            self.deck.add_at(c["name"], set_code, number, qty, side, drop["col"], drop["idx"], drop["new"])
+        else:
+            self.deck.add(c["name"], set_code, number, qty, side)
         self._touch()
 
     def result_menu(self, pos):

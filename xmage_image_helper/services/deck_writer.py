@@ -123,6 +123,24 @@ class Deck:
                     else:
                         home.insert(len(home) - home[::-1].index(dc.key), dc.key)
 
+    def add_at(self, name: str, set_code: str, number: str, qty: int, side: bool, col: int, idx: int,
+               new_col: bool) -> None:
+        """Add copies and put them exactly where the layout says (a column and a position, or a new column)."""
+        lay, self.layout = self.layout, None
+        c = self.add(name, set_code, number, qty, side)
+        self.layout = lay
+        if lay is None or c is None:
+            return
+        key, dst = c.key, lay.setdefault("side" if side else "main", [])
+        have = sum(col_.count(key) for col_ in dst)
+        n = max(c.side if side else c.main, 0) - have
+        if n > 0:
+            if new_col or col >= len(dst):
+                dst.insert(min(max(col, 0), len(dst)), [key] * n)
+            else:
+                dst[col][min(max(idx, 0), len(dst[col])):min(max(idx, 0), len(dst[col]))] = [key] * n
+        self.sync_layout()
+
     def layout_move(self, s_side: bool, s_col: int, s_idx: int, d_side: bool, d_col: int, d_idx: int,
                     new_col: bool) -> None:
         """Move one card copy to another place in the layout: into a column at d_idx, or into a new column at d_col.

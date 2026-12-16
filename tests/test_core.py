@@ -423,3 +423,18 @@ def test_maybeboard_store(tmp_path):
     assert [c["name"] for c in Maybeboard(p).cards] == ["Counterspell"]
     p.write_text("not json")
     assert Maybeboard(p).cards == []
+
+
+def test_deck_add_at_layout():
+    from xmage_image_helper.services.deck_writer import Deck
+    d = Deck()
+    d.add("A", "ELD", "1", 1)
+    d.add("B", "ELD", "2", 1)
+    d.seed_layout([["ELD|1", "ELD|2"], []], [])
+    d.add_at("C", "ELD", "3", 1, False, 0, 1, False)           # between A and B in column 0
+    assert d.layout["main"][0] == ["ELD|1", "ELD|3", "ELD|2"]
+    d.add_at("D", "ELD", "4", 2, False, 0, 0, True)            # a new first column with both copies
+    assert d.layout["main"][0] == ["ELD|4", "ELD|4"] and len(d.layout["main"]) == 2
+    d.add_at("A", "ELD", "1", 1, False, 1, 3, False)           # another A at the bottom of column 1
+    assert d.layout["main"][1] == ["ELD|1", "ELD|3", "ELD|2", "ELD|1"]
+    assert d.find("ELD|1").main == 2
