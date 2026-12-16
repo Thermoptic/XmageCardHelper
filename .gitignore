@@ -11,3 +11,6 @@ cache/
 theme/
 tmp/
 history.json
+
+# Your own Cardmarket exports never go in the repo
+CardmarketImport/
