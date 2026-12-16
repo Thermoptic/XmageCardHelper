@@ -86,7 +86,7 @@ Click **Download missing (n)** and the program fetches everything that is missin
 
 **Deck Editor page**
 - The left side is the deck itself, shown as a wall of cards (group, sort and size like in Database), with a badge for the number of copies. Cards you have no image for show as a name plate. Select a card to change it with +1 / -1 / To sideboard / Remove (also the keys + - Delete, and right-click).
-- The right side searches every card in XMage's own card database (offline, instant): by name, color, type, mana value and rarity, or only the cards you have images for. Under the list you see the card, with a printing picker. If the printing has no image yet, a "Download art" button fetches it into your XMage folder as usual. Double-click a result, or use "Add to deck" / "Add to sideboard".
+- The right side searches every card in XMage's own card database (offline, instant): by name, color, type, mana value and rarity, or only the cards you have images for. Under the list you see the card, with a printing picker. If the printing has no image yet, a "Download Card" button fetches it into your XMage folder as usual. Double-click a result, or right-click it (also a card in the deck) to add it or download its image.
 - Open and save `.dck` files in exactly the format XMage writes (set and collector number per card), so XMage opens them directly. A commander is simply a sideboard card. Saved decks also appear in History. Under the deck you get card counts, colors and a mana curve.
 
 **Settings page**

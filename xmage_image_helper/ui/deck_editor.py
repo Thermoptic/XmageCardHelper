@@ -303,7 +303,8 @@ class DeckEditorPage(QFrame):
         self.p_info.setWordWrap(True)
         self.c_print = Combo()
         self.c_print.setFixedHeight(38)
-        self.b_dl = QPushButton("Download art")
+        self.b_dl = QPushButton("Download Card")
+        self.b_dl.setMinimumWidth(180)
         self.b_add = QPushButton("Add to deck")
         self.b_add.setObjectName("primary")
         self.b_addsb = QPushButton("Add to sideboard")
@@ -313,7 +314,6 @@ class DeckEditorPage(QFrame):
         row2.setSpacing(8)
         row2.addWidget(self.b_add)
         row2.addWidget(self.b_addsb)
-        row2.addWidget(self.b_dl)
 
         self.right = QWidget()
         rl = QVBoxLayout(self.right)
@@ -330,7 +330,13 @@ class DeckEditorPage(QFrame):
         rl.addWidget(self.table, 5)
         rl.addWidget(self.p_name)
         rl.addWidget(self.p_info)
-        rl.addWidget(self.preview, 6)
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+        bl.addWidget(self.preview, 1)
+        bl.addWidget(self.b_dl, 0, Qt.AlignHCenter)      # shown only while the printing has no image
+        rl.addWidget(box, 6)
         rl.addWidget(_field("PRINTING", self.c_print))
         rl.addLayout(row2)
 
@@ -344,6 +350,8 @@ class DeckEditorPage(QFrame):
             s.connect(lambda *_: self._search_timer.start())
         self.table.itemSelectionChanged.connect(self._result_selected)
         self.table.itemDoubleClicked.connect(lambda *_: self.add_result(False))
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.result_menu)
         self.c_print.currentIndexChanged.connect(lambda *_: self._show_preview())
         self.b_add.clicked.connect(lambda: self.add_result(False))
         self.b_addsb.clicked.connect(lambda: self.add_result(True))
@@ -487,7 +495,7 @@ class DeckEditorPage(QFrame):
             self.preview.show_path(None, "No image for this printing yet")
             self.b_dl.setVisible(True)
             self.b_dl.setEnabled(not self._downloading)
-            self.b_dl.setText("Downloading…" if self._downloading else "Download art")
+            self.b_dl.setText("Downloading…" if self._downloading else "Download Card")
 
     def add_result(self, side: bool):
         p = self._printing()
@@ -496,14 +504,42 @@ class DeckEditorPage(QFrame):
         self.deck.add(self.cur.name, p.set_code, p.card_number, 1, side)
         self._touch()
 
-    def download_art(self):
+    def result_menu(self, pos):
+        it = self.table.itemAt(pos)
+        if it is None:
+            return
+        self.table.selectRow(it.row())
+        self._result_selected()
+        p = self._printing()
+        if self.cur is None or p is None:
+            return
+        menu = styled_menu(self)
+        a_add = menu.addAction("Add to deck")
+        a_sb = menu.addAction("Add to sideboard")
+        a_dl = None
+        if f"{p.set_code}|{p.card_number.lower()}" not in self.lib:
+            menu.addSeparator()
+            a_dl = menu.addAction("Download Card")
+        ch = menu.exec(self.table.viewport().mapToGlobal(pos))
+        if ch is a_add:
+            self.add_result(False)
+        elif ch is a_sb:
+            self.add_result(True)
+        elif a_dl is not None and ch is a_dl:
+            self.download_art()
+
+    def download_art(self, name=None, set_code=None, number=None):
+        """Download the image of the selected search result, or of the given printing (a card in the deck)."""
         p, m = self._printing(), self.main
-        if p is None or self._downloading:
+        if name is None:
+            if p is None or self.cur is None:
+                return
+            name, set_code, number = self.cur.name, p.set_code, p.card_number
+        if self._downloading:
             return
         if not validate_images_dir(m.settings.images_dir).ok:
-            notify(self, "Download art", "Choose the XMage images folder in Settings first.")
+            notify(self, "Download Card", "Choose the XMage images folder in Settings first.")
             return
-        name = self.cur.name
         images_dir, quality = Path(m.settings.images_dir), m.settings.quality
         self._downloading = True
         self._show_preview()
@@ -511,7 +547,7 @@ class DeckEditorPage(QFrame):
         m.say(f"Downloading {name}…")
 
         def work(progress):
-            items = ds.scan([DeckEntry(1, name, p.set_code, p.card_number)], m.index, images_dir, m.client, quality)
+            items = ds.scan([DeckEntry(1, name, set_code, number)], m.index, images_dir, m.client, quality)
             return ds.download_missing(items, images_dir, m.client)
 
         def done(res):
@@ -531,6 +567,16 @@ class DeckEditorPage(QFrame):
             m.say(f"Download failed: {e}", C.BAD)
             self._show_preview()
         m.run(work, done, fail, on_progress=lambda i, n, msg: None)
+
+    def download_tile(self, t):
+        set_code, number = t.set_code, t.number
+        if not (set_code and number):                     # a card without a printing: pick one from XMage's database
+            got = self._resolver()(t.name)
+            if not got:
+                notify(self, "Download Card", f"No printing of {t.name} was found in the XMage card database.")
+                return
+            set_code, number = got
+        self.download_art(t.name, set_code, number)
 
     # ------------------------------------------------------------ editing the deck
     def _touch(self):
@@ -639,6 +685,7 @@ class DeckEditorPage(QFrame):
         a_rm = menu.addAction("Remove all")
         menu.addSeparator()
         a_big = menu.addAction("Show larger") if t.path else None
+        a_dl = menu.addAction("Download Card") if t.path is None else None
         a_nm = menu.addAction("Copy card name")
         ch = menu.exec(pos)
         if ch is a_p:
@@ -649,6 +696,8 @@ class DeckEditorPage(QFrame):
             self.move_selected()
         elif ch is a_rm:
             self.remove_selected()
+        elif a_dl is not None and ch is a_dl:
+            self.download_tile(t)
         elif a_big is not None and ch is a_big:
             self.main.database_page.show_large(t)
         elif ch is a_nm:
