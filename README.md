@@ -84,6 +84,11 @@ Click **Download missing (n)** and the program fetches everything that is missin
 - A slider sets the card size and the grid re-flows to fit. Click a section header to collapse it, double-click a card to see it larger, right-click for copy and open actions.
 - Card details (type, color, rarity, artist) are fetched from Scryfall once and cached; the images never leave your disk.
 
+**Deck Editor page**
+- The left side is the deck itself, shown as a wall of cards (group, sort and size like in Database), with a badge for the number of copies. Cards you have no image for show as a name plate. Select a card to change it with +1 / -1 / To sideboard / Remove (also the keys + - Delete, and right-click).
+- The right side searches every card in XMage's own card database (offline, instant): by name, color, type, mana value and rarity, or only the cards you have images for. Under the list you see the card, with a printing picker. If the printing has no image yet, a "Download art" button fetches it into your XMage folder as usual. Double-click a result, or use "Add to deck" / "Add to sideboard".
+- Open and save `.dck` files in exactly the format XMage writes (set and collector number per card), so XMage opens them directly. A commander is simply a sideboard card. Saved decks also appear in History. Under the deck you get card counts, colors and a mana curve.
+
 **Settings page**
 - XMage folders: client folder and images folder, with automatic detection and a Browse button.
 - Image quality and whether to hide unavailable printings.

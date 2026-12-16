@@ -312,3 +312,71 @@ def test_image_library_grouping_and_filter(tmp_path):
     c = mk("Bolt", "M11", "146")
     store.fetch([c], Fake())
     assert lib.MetaStore(tmp_path / "m.json").data["M11|146"]["type_line"] == "Instant"
+
+
+def test_deck_writer_roundtrip(tmp_path):
+    from xmage_image_helper.services.deck_writer import Deck, write_dck, read_dck
+    d = Deck(name="Test", author="Me")
+    d.add("Arcane Signet", "eld", "331", 2)
+    d.add("Arcane Signet", "ELD", "331", 1)
+    d.add("Bre of Clan Stoutarm", "CMR", "123", 1, side=True)
+    d.add("Island", "", "", 5)
+    assert d.main_count == 8 and d.side_count == 1
+    p = tmp_path / "x.dck"
+    write_dck(p, d)
+    raw = p.read_bytes().decode("utf-8")
+    assert raw.splitlines() == ["NAME:Test", "AUTHOR:Me", "3 [ELD:331] Arcane Signet", "5 Island",
+                                "SB: 1 [CMR:123] Bre of Clan Stoutarm"]
+    assert "\r\n" in raw
+    r = read_dck(p)
+    assert (r.name, r.author, r.main_count, r.side_count) == ("Test", "Me", 8, 1)
+    r.move("ELD|331", True, 2)
+    assert r.find("ELD|331").main == 1 and r.find("ELD|331").side == 2
+    r.remove("ELD|331", False)
+    assert r.find("ELD|331").main == 0 and r.find("ELD|331").side == 2
+    r.remove("ELD|331", True)
+    assert r.find("ELD|331") is None
+
+
+def test_deck_resolve_missing_printing():
+    from xmage_image_helper.services.deck_writer import Deck
+    d = Deck()
+    d.add("Island", "", "", 2)
+    d.add("Island", "M11", "234", 1)
+    d.add("Mystery", "", "", 1)
+    bad = d.resolve(lambda n: ("m11", "234") if n == "Island" else None)
+    assert [c.name for c in bad] == ["Mystery"]
+    assert d.find("M11|234").main == 3
+
+
+def test_card_search():
+    from xmage_image_helper.services.xmage_naming import XMageCard
+    from xmage_image_helper.services import card_search as cs
+    class Idx:
+        def all_cards(self):
+            yield XMageCard("Lightning Bolt", "3ED", "162", False, mana_value=1, rarity="Common", types="Instant", colors="R")
+            yield XMageCard("Lightning Bolt", "M11", "149", False, mana_value=1, rarity="Common", types="Instant", colors="R")
+            yield XMageCard("Birds of Paradise", "M12", "165", False, mana_value=1, rarity="Rare", types="Creature", subtypes="Bird", colors="G")
+            yield XMageCard("Sol Ring", "C21", "263", False, mana_value=1, rarity="Uncommon", types="Artifact")
+            yield XMageCard("Night Side", "X", "1", False, night_card=True)
+    cat = cs.build_catalog(Idx())
+    assert [e.name for e in cat] == ["Birds of Paradise", "Lightning Bolt", "Sol Ring"]
+    assert len(cat[1].printings) == 2
+    r, n = cs.search(cat, "bolt")
+    assert [e.name for e in r] == ["Lightning Bolt"] and n == 1
+    assert cs.search(cat, color="Colorless")[0][0].name == "Sol Ring"
+    assert cs.search(cat, type_="Creature")[0][0].name == "Birds of Paradise"
+    assert cs.search(cat, rarity="Rare")[1] == 1
+    assert cs.search(cat, owned_names={"solring"})[1] == 1
+    assert cs.search(cat, mv="1")[1] == 3 and cs.search(cat, mv="2")[1] == 0
+
+
+def test_card_search_ranking():
+    from xmage_image_helper.services.xmage_naming import XMageCard
+    from xmage_image_helper.services import card_search as cs
+    class Idx:
+        def all_cards(self):
+            for n in ("Abolt", "Bolt Bend", "Bolt", "Lightning Bolt"):
+                yield XMageCard(n, "X", n, False)
+    r, _ = cs.search(cs.build_catalog(Idx()), "bolt")
+    assert [e.name for e in r] == ["Bolt", "Bolt Bend", "Abolt", "Lightning Bolt"]

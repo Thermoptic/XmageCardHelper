@@ -25,7 +25,9 @@ DB_NAME = "cards.h2.mv.db"
 WANTED = ["NAME", "SETCODE", "CARDNUMBER", "VARIOUSART", "SPLITCARDHALF", "FLIPCARD",
           "DOUBLEFACED", "NIGHTCARD", "SECONDSIDENAME",
           "MODALDOUBLEFACESCARD", "MODALDOUBLEFACESSECONDSIDENAME",
-          "DOUBLEFACEDCARD", "DOUBLEFACEDSECONDSIDENAME"]
+          "DOUBLEFACEDCARD", "DOUBLEFACEDSECONDSIDENAME",
+          "MANAVALUE", "RARITY", "TYPES", "SUBTYPES", "SUPERTYPES", "MANACOSTS",
+          "WHITE", "BLUE", "BLACK", "RED", "GREEN"]
 REQUIRED = {"NAME", "SETCODE", "CARDNUMBER", "VARIOUSART"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -133,7 +135,7 @@ def export_cards(client_dir: Path, progress: Callable[[str], None] = lambda m: N
     db = client_dir / "db" / DB_NAME
     cache = app_data_dir() / "cache"
     cache.mkdir(parents=True, exist_ok=True)
-    out = cache / f"cards-{_cache_key(db)}.csv"
+    out = cache / f"cards2-{_cache_key(db)}.csv"
     if out.is_file() and out.stat().st_size > 0:
         return out
 
@@ -145,7 +147,7 @@ def export_cards(client_dir: Path, progress: Callable[[str], None] = lambda m: N
             shutil.copyfile(db, tmpd / DB_NAME)
         except PermissionError:
             # XMage is running and holds a lock on its database: use the last copy we made, if any
-            older = sorted(cache.glob(f"cards-{_path_key(db)}-*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+            older = sorted(cache.glob(f"cards2-{_path_key(db)}-*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
             if older:
                 progress("XMage is running and has locked its database; using the last saved copy.")
                 return older[0]
@@ -168,7 +170,7 @@ def export_cards(client_dir: Path, progress: Callable[[str], None] = lambda m: N
                 f"CALL CSVWRITE('{_sql_str(part)}', 'SELECT {', '.join(use)} FROM CARD', 'charset=UTF-8')")
         shutil.copyfile(part, out.with_suffix(".tmp"))
     os.replace(out.with_suffix(".tmp"), out)
-    for old in cache.glob(f"cards-{_path_key(db)}-*.csv"):
+    for old in list(cache.glob(f"cards-{_path_key(db)}-*.csv")) + list(cache.glob(f"cards2-{_path_key(db)}-*.csv")):
         if old != out:
             try:
                 old.unlink()
@@ -179,6 +181,11 @@ def export_cards(client_dir: Path, progress: Callable[[str], None] = lambda m: N
 
 def _truthy(v: str) -> bool:
     return (v or "").strip().lower() in ("true", "1")
+
+
+def _words(v) -> str:
+    """XMage stores lists as \"CREATURE@@@ARTIFACT@@@\"."""
+    return " ".join(x.title() for x in (v or "").split("@@@") if x)
 
 
 class CardIndex:
@@ -202,6 +209,12 @@ class CardIndex:
                     second = row["MODALDOUBLEFACESSECONDSIDENAME"]
                 elif _truthy(row.get("DOUBLEFACEDCARD", "")) and row.get("DOUBLEFACEDSECONDSIDENAME"):
                     second = row["DOUBLEFACEDSECONDSIDENAME"]
+                colors = "".join(ch for ch, col in zip("WUBRG", ("WHITE", "BLUE", "BLACK", "RED", "GREEN"))
+                                  if _truthy(row.get(col, "")))
+                try:
+                    mv = int(float(row.get("MANAVALUE") or 0))
+                except ValueError:
+                    mv = 0
                 card = XMageCard(
                     name=row["NAME"], set_code=row["SETCODE"].upper(), card_number=row["CARDNUMBER"],
                     various_art=_truthy(row["VARIOUSART"]),
@@ -209,6 +222,10 @@ class CardIndex:
                     flip_card=_truthy(row.get("FLIPCARD", "")),
                     split_half=_truthy(row.get("SPLITCARDHALF", "")),
                     second_side_name=second,
+                    mana_value=mv, rarity=(row.get("RARITY") or "").title(),
+                    types=_words(row.get("TYPES")), subtypes=_words(row.get("SUBTYPES")),
+                    supertypes=_words(row.get("SUPERTYPES")),
+                    colors=colors, mana_cost=(row.get("MANACOSTS") or "").split("@@@")[0],
                 )
                 idx._by_key.setdefault((card.set_code, card.card_number.lower()), []).append(card)
                 idx.count += 1

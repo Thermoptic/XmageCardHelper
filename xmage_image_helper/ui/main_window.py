@@ -29,10 +29,11 @@ from . import colors as C
 from .widgets import Combo
 from .deck_panel import DeckPanel
 from .database_page import DatabasePage
+from .deck_editor import DeckEditorPage
 from .history_page import HistoryPage
 from .settings_page import SettingsPage
 from .theme import _asset, apply_theme, confirm, styled_menu
-from .icons import clock_icon, copy_icon, database_icon, deck_icon, gear_icon
+from .icons import clock_icon, copy_icon, database_icon, deck_icon, editor_icon, gear_icon
 from .titlebar import TitleBar
 
 log = logging.getLogger(__name__)
@@ -165,6 +166,9 @@ class MainWindow(QMainWindow):
         self.database_page = DatabasePage(self)
         self.database_page.load_prefs(self.settings)
         self.stack.addWidget(self.database_page)
+        self.editor_page = DeckEditorPage(self)
+        self.editor_page.load_prefs(self.settings)
+        self.stack.addWidget(self.editor_page)
         self.stack.addWidget(self.settings_page)
         split.addWidget(self.stack)
         self.card_panel = self._build_card_panel()
@@ -220,6 +224,7 @@ class MainWindow(QMainWindow):
         nav_button("deck", "Import", True).clicked.connect(lambda: self.show_page("deck"))
         nav_button("history", "History", True).clicked.connect(lambda: self.show_page("history"))
         nav_button("database", "Database", True).clicked.connect(lambda: self.show_page("database"))
+        nav_button("editor", "Deck Editor", True).clicked.connect(lambda: self.show_page("editor"))
         nav_button("settings", "Settings", True).clicked.connect(lambda: self.show_page("settings"))
         self.btn_settings = self.nav["settings"]
         self.nav["deck"].setChecked(True)
@@ -243,6 +248,7 @@ class MainWindow(QMainWindow):
         self.nav["settings"].setIcon(gear_icon(col, 20))
         self.nav["history"].setIcon(clock_icon(col, 20))
         self.nav["database"].setIcon(database_icon(col, 20))
+        self.nav["editor"].setIcon(editor_icon(col, 20))
         if hasattr(self, "btn_copy"):
             self.btn_copy.setIcon(copy_icon(C.MUTED, 16))
         for b in self.nav.values():
@@ -494,10 +500,14 @@ class MainWindow(QMainWindow):
             self.split.setSizes(sizes)
 
     def closeEvent(self, e):
+        if not self.editor_page.ask_discard():
+            e.ignore()
+            return
         try:
             self.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
             self.settings.splitter_sizes = [int(x) for x in (self.split.sizes() if self.card_panel.isVisible() else (self._split_sizes or self.split.sizes()))]
             self.database_page.store_prefs(self.settings)
+            self.editor_page.store_prefs(self.settings)
             self.store.save(self.settings)
         except Exception:  # noqa: BLE001 - never block closing
             log.exception("could not save window state")
@@ -507,7 +517,7 @@ class MainWindow(QMainWindow):
         """Swap the middle column between Import, History, Database and Settings."""
         if self.stack.currentWidget() is self.settings_page and key != "settings":
             self.set_theme(self.settings.theme, self.settings.accent)  # leaving Settings unsaved = discard
-        wide = key == "database"      # the Database page uses the whole width, so the card column is hidden
+        wide = key in ("database", "editor")      # the Database page uses the whole width, so the card column is hidden
         if wide and self.card_panel.isVisible():
             self._split_sizes = self.split.sizes()
             self.card_panel.setVisible(False)
@@ -521,6 +531,9 @@ class MainWindow(QMainWindow):
         elif key == "database":
             self.stack.setCurrentWidget(self.database_page)
             self.database_page.refresh()
+        elif key == "editor":
+            self.stack.setCurrentWidget(self.editor_page)
+            self.editor_page.refresh()
         elif key == "history":
             self.history_page.refresh()
             self.stack.setCurrentWidget(self.history_page)

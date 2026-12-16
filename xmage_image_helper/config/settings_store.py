@@ -25,6 +25,9 @@ class Settings:
     db_group: str = "Type"
     db_sort: str = "Name"
     db_desc: bool = False
+    ed_tile: int = 150       # Deck Editor: card size, grouping, last folder
+    ed_group: str = "Type"
+    ed_dir: str = ""
 
 
 class SettingsStore:

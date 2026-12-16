@@ -101,6 +101,14 @@ class XMageCard:
     flip_card: bool = False
     split_half: bool = False
     second_side_name: Optional[str] = None  # DFC / MDFC back-face name
+    # details for the deck editor's search (empty when the database copy predates them)
+    mana_value: int = 0
+    rarity: str = ""
+    types: str = ""          # "Creature Artifact"
+    subtypes: str = ""
+    supertypes: str = ""
+    colors: str = ""         # letters of WUBRG
+    mana_cost: str = ""      # "{2}{R}"
 
 
 def _norm(s: str) -> str:

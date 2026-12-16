@@ -94,6 +94,18 @@ def database_icon(color: str, size: int = 18) -> QIcon:
     return QIcon(_pm(size, d))
 
 
+def editor_icon(color: str, size: int = 18) -> QIcon:
+    """Two stacked cards with a plus."""
+    def d(p, n):
+        p.setPen(_pen(color, n, 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(0.30, 0.10, 0.50, 0.66), 0.07, 0.07)
+        p.drawRoundedRect(QRectF(0.12, 0.26, 0.50, 0.66), 0.07, 0.07)
+        p.drawLine(QPointF(0.37, 0.49), QPointF(0.37, 0.69))
+        p.drawLine(QPointF(0.27, 0.59), QPointF(0.47, 0.59))
+    return QIcon(_pm(size, d))
+
+
 def clock_icon(color: str, size: int = 18) -> QIcon:
     def d(p, n):
         p.setPen(_pen(color, n))

@@ -51,6 +51,7 @@ class CardGrid(QAbstractScrollArea):
         self.groups: list = []                 # [(title, [LibCard])]
         self.collapsed: set = set()
         self.sel = None                        # selected LibCard
+        self.counts: dict = {}                 # card.key -> copies in the deck being edited (shown as a badge)
         self._secs: list = []
         self._total = 0
         self._cache: OrderedDict = OrderedDict()
@@ -125,6 +126,8 @@ class CardGrid(QAbstractScrollArea):
         return QRectF(x, y, self.tile_w, self.tile_h)
 
     def _thumb(self, card):
+        if card.path is None:
+            return None                        # a card you have no image for: drawn as a name plate
         key = (str(card.path), self.tile_w)
         pm = self._cache.get(key)
         if pm is not None:
@@ -208,11 +211,28 @@ class CardGrid(QAbstractScrollArea):
             p.drawPixmap(r.toRect(), pm)
         else:
             p.fillRect(r, QColor(C.BORDER))
+            if card.path is None:
+                p.setPen(QColor(C.MUTED))
+                p.setFont(bold)
+                p.drawText(r.adjusted(8, 8, -8, -8), Qt.AlignCenter | Qt.TextWordWrap, card.name)
         p.restore()
         if card is self.sel:
             p.setPen(QPen(QColor(C.ACCENT), 3))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), radius, radius)
+        n = self.counts.get(card.key, 0)
+        if n:
+            d = max(22.0, self.tile_w * 0.16)
+            b = QRectF(r.right() - d * 0.75, r.top() - d * 0.25, d, d)
+            p.setPen(QPen(QColor(C.PANEL), 2))
+            p.setBrush(QColor(C.ACCENT))
+            p.drawEllipse(b)
+            f = QFont(small)
+            f.setBold(True)
+            f.setPixelSize(int(d * 0.5))
+            p.setFont(f)
+            p.setPen(QColor(C.ON_ACCENT))
+            p.drawText(b, Qt.AlignCenter, str(n))
         if self.show_names:
             w = int(r.width())
             p.setFont(bold)

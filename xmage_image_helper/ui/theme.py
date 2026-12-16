@@ -104,6 +104,10 @@ QPushButton#primary:hover {{ background: {hover}; border-color: {hover}; }}
 QPushButton#primary:disabled {{ background: {dis}; border-color: {dis}; color: {c.ON_ACCENT}; }}
 QToolButton {{ padding: 8px 14px; }}
 
+QTreeWidget {{ background: {c.PANEL}; border: 1px solid {c.BORDER}; border-radius: 4px; outline: 0;
+  selection-background-color: {c.SEL}; selection-color: {c.TEXT}; }}
+QTreeWidget::item {{ padding: 0 8px; }}
+QTreeWidget::item:selected {{ background: {c.SEL}; color: {c.TEXT}; }}
 QTableWidget {{ background: {c.PANEL}; border: 1px solid {c.BORDER}; border-radius: 4px; outline: 0;
   selection-background-color: {c.SEL}; selection-color: {c.TEXT}; }}
 QTableWidget::item {{ padding: 2px 10px; border-bottom: 1px solid {c.BORDER}; }}

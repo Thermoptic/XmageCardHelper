@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from PySide6.QtCore import QTimer, QUrl, Qt
+from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QSlider, QVBoxLayout, QWidget)
@@ -36,6 +36,8 @@ def _field(label: str, widget: QWidget) -> QWidget:
 
 
 class DatabasePage(QFrame):
+    loaded = Signal()          # the folder has been read (and card details fetched); the editor listens
+
     def __init__(self, main):
         super().__init__()
         self.setObjectName("colDeck")
@@ -234,6 +236,7 @@ class DatabasePage(QFrame):
             else:
                 self._busy = False
                 self.note.setText("")
+                self.loaded.emit()
 
         def fail(e):
             self._busy = False
@@ -253,11 +256,13 @@ class DatabasePage(QFrame):
             self._busy = False
             self.note.setText("")
             self.apply()
+            self.loaded.emit()
 
         def fail(e):
             self._busy = False
             self.note.setText("Card details could not be loaded (offline?). Showing what is cached.")
             self.apply()
+            self.loaded.emit()
         m.run(work, done, fail, on_progress=prog)
 
     # ------------------------------------------------------------ filter / group
