@@ -1,4 +1,4 @@
-"""Build the portable .exe: python build.py  (keeps settings, history, log and cache that live next to the old exe)."""
+"""Build the portable .exe: python build.py  (keeps every user file next to the old exe: settings, history, maybeboard, cache ...)."""
 import shutil
 import subprocess
 import sys
@@ -7,7 +7,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 out = root / "dist" / "XMage Image Helper"
-keep = ["settings.json", "history.json", "app.log", "cache", "theme"]
+BUILD_OUTPUT = {"XMage Image Helper.exe", "_internal"}   # everything else in the folder is user data and is kept
+keep = [p.name for p in out.iterdir() if p.name not in BUILD_OUTPUT] if out.is_dir() else []
 stash = Path(tempfile.mkdtemp(prefix="xih-keep-"))
 for n in keep:
     p = out / n

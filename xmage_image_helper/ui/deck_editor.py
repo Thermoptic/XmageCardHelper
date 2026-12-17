@@ -8,7 +8,7 @@ from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QVariantAnim
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSlider, QSplitter, QTableWidget, QTableWidgetItem,
-                               QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..services import card_search as cs
 from ..services import deck_scanner as ds
@@ -64,6 +64,8 @@ class Preview(QLabel):
         super().__init__()
         self.pm = None
         self.note = ""
+        self.card_getter = None              # () -> card dict; set, the image can be dragged into the deck
+        self._press = None
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumHeight(160)
         self.setObjectName("muted")
@@ -74,6 +76,56 @@ class Preview(QLabel):
             self.pm = None
         self.note = note
         self._fit()
+
+    def mousePressEvent(self, e):
+        self._press = e.position().toPoint() if e.button() == Qt.LeftButton and self.pm is not None else None
+        if e.button() == Qt.MiddleButton:
+            self._overlay(True)
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if (self._press is not None and self.card_getter and (e.buttons() & Qt.LeftButton)
+                and (e.position().toPoint() - self._press).manhattanLength() > 10):
+            card = self.card_getter()
+            self._press = None
+            if card:
+                import json
+                from PySide6.QtCore import QMimeData
+                from PySide6.QtGui import QDrag
+                md = QMimeData()
+                md.setData("application/x-xmage-helper-card", json.dumps(card).encode("utf-8"))
+                md.setText(card["name"])
+                drag = QDrag(self)
+                drag.setMimeData(md)
+                thumb = self.pm.scaledToWidth(120, Qt.SmoothTransformation)
+                drag.setPixmap(thumb)
+                drag.setHotSpot(thumb.rect().center())
+                drag.exec(Qt.CopyAction)
+                return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        self._press = None
+        if e.button() == Qt.MiddleButton:
+            self._overlay(False)
+        super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton and self.pm is not None:
+            ov = getattr(self.window(), "card_overlay", None)
+            if ov is not None:
+                ov.toggle(self.pm)
+
+    def _overlay(self, show: bool):
+        win = self.window()
+        ov = getattr(win, "card_overlay", None)
+        if ov is None:
+            return
+        if show:
+            if self.pm is not None and win.settings.middle_peek:
+                ov.show_card(self.pm)
+        else:
+            ov.hide()
 
     def _fit(self):
         if self.pm is None:
@@ -131,9 +183,9 @@ class DeckEditorPage(QFrame):
         # icon rail on the right edge of the window: one button that folds the search panel in and out
         self.rail = QFrame()
         self.rail.setObjectName("rail")
-        self.rail.setFixedWidth(56)
+        self.rail.setFixedWidth(49)       # 1px border + 48px, the same width as the window buttons above, so the icons line up with the close button
         rl_ = QVBoxLayout(self.rail)
-        rl_.setContentsMargins(8, 14, 8, 14)
+        rl_.setContentsMargins(4, 14, 4, 14)
         self.b_search = QToolButton()
         self.b_search.setObjectName("railbtn")
         self.b_search.setCheckable(True)
@@ -169,7 +221,7 @@ class DeckEditorPage(QFrame):
         lay.setSpacing(0)
         lay.addWidget(split, 1)
         lay.addWidget(self.rail)
-        split.setContentsMargins(0, 22, 14, 18)
+        split.setContentsMargins(0, 14, 14, 14)
         self._wire()
         self._sel_changed()
         self.refresh_deck()
@@ -178,8 +230,9 @@ class DeckEditorPage(QFrame):
     # ------------------------------------------------------------ building the two halves
     def _build_left(self):
         self.name = QLineEdit()
-        self.name.setPlaceholderText("Deck name")
-        self.name.setFixedHeight(40)
+        self.name.setReadOnly(True)                      # shows the .dck file; the deck's name is the file's name
+        self.name.setPlaceholderText("New deck (not saved)")
+        self.name.setFixedHeight(36)
         self.b_new = QPushButton("New")
         self.b_open = QPushButton("Open .dck…")
         self.b_saveas = QPushButton("Save as…")
@@ -189,21 +242,12 @@ class DeckEditorPage(QFrame):
         fb.setSpacing(8)
         fb.addWidget(self.name, 1)
         for b in (self.b_new, self.b_open, self.b_saveas, self.b_save):
-            b.setFixedHeight(40)
+            b.setFixedHeight(36)
             fb.addWidget(b)
-        self.file_lbl = QLabel("")
-        self.file_lbl.setObjectName("muted")
         self.b_dlall = QPushButton("Download Cards")
         self.b_dlall.setToolTip("Download the images of every card in this deck that you do not have yet")
         self.b_refresh = QPushButton("Refresh")
         self.b_refresh.setToolTip("Read the images in your XMage folder again")
-        for b in (self.b_dlall, self.b_refresh):
-            b.setFixedHeight(34)
-        fl = QHBoxLayout()
-        fl.setSpacing(8)
-        fl.addWidget(self.file_lbl, 1)
-        fl.addWidget(self.b_dlall)
-        fl.addWidget(self.b_refresh)
 
         self.c_view = Combo()
         self.c_view.addItems(VIEWS)
@@ -212,19 +256,20 @@ class DeckEditorPage(QFrame):
         self.c_group.addItems(PICK_GROUPS)
         self.c_sort = Combo()
         self.c_sort.addItems(lib.SORTS)
-        self.b_order = QPushButton("Ascending")
+        self.b_order = QPushButton("Asc")
         self.b_order.setCheckable(True)
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(90, 300)
         self.slider.setValue(150)
         for w in (self.c_view, self.c_group, self.c_sort, self.b_order, self.slider):
-            w.setFixedHeight(40)
-        self.b_order.setFixedWidth(120)
+            w.setFixedHeight(34)
+        self.b_order.setFixedWidth(64)
+        self.slider.setMinimumWidth(80)
         bar = QFrame()
         bar.setObjectName("toolbar")
         g = QGridLayout(bar)
-        g.setContentsMargins(16, 12, 16, 14)
-        g.setHorizontalSpacing(16)
+        g.setContentsMargins(12, 8, 12, 10)
+        g.setHorizontalSpacing(10)
         sort_box = QWidget()
         sb = QHBoxLayout(sort_box)
         sb.setContentsMargins(0, 0, 0, 0)
@@ -233,12 +278,13 @@ class DeckEditorPage(QFrame):
         sb.addWidget(self.b_order)
         g.addWidget(_field("VIEW", self.c_view), 0, 0)
         g.addWidget(_field("GROUP BY", self.c_group), 0, 1)
-        g.addWidget(_field("SORT BY", sort_box), 1, 0)
-        g.addWidget(_field("CARD SIZE", self.slider), 1, 1)
-        g.setVerticalSpacing(10)
-        g.setColumnStretch(0, 1)
-        g.setColumnStretch(1, 1)
+        g.addWidget(_field("SORT BY", sort_box), 0, 2)
+        g.addWidget(_field("CARD SIZE", self.slider), 0, 3)
+        for i, st in enumerate((3, 3, 4, 3)):
+            g.setColumnStretch(i, st)
 
+        self.cb_sep = QCheckBox("Separate creatures")
+        self.cb_sep.setToolTip("Creatures in a row of their own on top, all other cards in a row below")
         self.b_plus = QPushButton("+1")
         self.b_minus = QPushButton("−1")
         self.b_move = QPushButton("To sideboard")
@@ -247,15 +293,23 @@ class DeckEditorPage(QFrame):
         row.setSpacing(8)
         self.sel_lbl = QLabel("")
         self.sel_lbl.setObjectName("muted")
+        self.sel_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # a long name never widens the row
+        row.addWidget(self.cb_sep)
+        row.addSpacing(6)
         row.addWidget(self.sel_lbl, 1)
         for b in (self.b_plus, self.b_minus, self.b_move, self.b_remove):
-            b.setFixedHeight(36)
+            b.setFixedHeight(32)
+            row.addWidget(b)
+        row.addSpacing(10)
+        for b in (self.b_dlall, self.b_refresh):
+            b.setFixedHeight(32)
             row.addWidget(b)
 
         self.grid = CardGrid()
         self.grid.tile_w = 150
         self.grid.drop_request.connect(self._dropped)
         self.grid.external_drop.connect(self._external_drop)
+        self.grid.ext_factory = self._ghost_tile
         self.grid.empty_text = "The deck is empty.\nSearch for cards on the right and add them."
         self.stats = QLabel("")
         self.stats.setObjectName("muted")
@@ -263,12 +317,8 @@ class DeckEditorPage(QFrame):
         self.left = QWidget()
         ll = QVBoxLayout(self.left)
         ll.setContentsMargins(0, 0, 12, 0)
-        ll.setSpacing(10)
-        t = QLabel("DECK")
-        t.setObjectName("section")
-        ll.addWidget(t)
+        ll.setSpacing(8)
         ll.addLayout(fb)
-        ll.addLayout(fl)
         ll.addWidget(bar)
         ll.addLayout(row)
         ll.addWidget(self.grid, 1)
@@ -330,6 +380,8 @@ class DeckEditorPage(QFrame):
         self.res_note.setObjectName("muted")
 
         self.preview = Preview()
+        self.preview.card_getter = self._search_card
+        self.preview.setCursor(Qt.OpenHandCursor)
         self.p_name = QLabel("")
         self.p_name.setStyleSheet("font-weight: 700; font-size: 11pt;")
         self.p_info = QLabel("")
@@ -412,11 +464,14 @@ class DeckEditorPage(QFrame):
         self.c_group.currentIndexChanged.connect(lambda *_: self._regroup.start())
         self.c_sort.currentIndexChanged.connect(lambda *_: self._regroup.start())
         self.b_order.toggled.connect(self._order)
+        self.cb_sep.toggled.connect(lambda _on: self.refresh_deck())
+        self.grid.custom_request.connect(self._to_custom)
         self.slider.valueChanged.connect(self.grid.set_tile_width)
         self.grid.selected.connect(self._tile_selected)
         self.grid.activated.connect(lambda t: self.main.database_page.show_large(t) if t.path else None)
+        self.grid.peek.connect(self.main.database_page.peek)
+        self.grid.unpeek.connect(self.main.database_page.unpeek)
         self.grid.context.connect(self.deck_menu)
-        self.name.textChanged.connect(self._name_edited)
         self.b_new.clicked.connect(self.new_deck)
         self.b_open.clicked.connect(self.open_deck)
         self.b_save.clicked.connect(lambda: self.save(False))
@@ -439,6 +494,7 @@ class DeckEditorPage(QFrame):
         if s.ed_sort in lib.SORTS:
             self.c_sort.setCurrentText(s.ed_sort)
         self.b_order.setChecked(s.ed_desc)
+        self.cb_sep.setChecked(s.ed_sep)
         if len(s.ed_split) == 2 and all(isinstance(x, int) and x > 0 for x in s.ed_split):
             self._open_sizes = list(s.ed_split)
             self.split.setSizes(s.ed_split)
@@ -454,6 +510,7 @@ class DeckEditorPage(QFrame):
         sizes = self.split.sizes()
         s.ed_split = [int(x) for x in (sizes if self._search_open and sizes[1] > 0 else self._open_sizes)]
         s.ed_search_open = self._search_open
+        s.ed_sep = self.cb_sep.isChecked()
         s.ed_side = self.right.currentIndex()
 
     def restyle(self):
@@ -525,12 +582,13 @@ class DeckEditorPage(QFrame):
         self.c_group.setEnabled(not custom)                    # the custom view is arranged by hand
         self.c_sort.setEnabled(not custom)
         self.b_order.setEnabled(not custom)
+        self.cb_sep.setEnabled(not custom)
         if custom and self.deck.layout is None:
             self._seed_layout()
         self.refresh_deck()
 
     def _order(self, on: bool):
-        self.b_order.setText("Descending" if on else "Ascending")
+        self.b_order.setText("Desc" if on else "Asc")
         self._regroup.start()
 
     # ------------------------------------------------------------ the data
@@ -655,6 +713,17 @@ class DeckEditorPage(QFrame):
         if card is None:                                  # no printing known: any printing you have an image for
             card = next((x for x in self.lib.values() if lib._norm(x.name) == lib._norm(c["name"])), None)
         return card.path if card else None
+
+    def _search_card(self):
+        p = self._printing()
+        if self.cur is None or p is None:
+            return None
+        return {"name": self.cur.name, "set": p.set_code, "number": p.card_number, "qty": 1, "side": False}
+
+    def _ghost_tile(self, c: dict):
+        """A card dragged in from a side panel, as the deck wall draws it while it hovers."""
+        return Tile(f"{c['set'].upper()}|{c['number'].lower()}", False, c["name"], c["set"], c["number"],
+                    self._maybe_path(c))
 
     def _external_drop(self, c: dict, drop):
         """A card dragged from the Imports list onto the deck wall (onto the sideboard area = sideboard)."""
@@ -891,15 +960,27 @@ class DeckEditorPage(QFrame):
                                      card.mtime if card else 0.0, self._cost_of(dc)), n))
         return main, side
 
+    def _main_groups(self, main):
+        """The main deck as the group / sort / Separate creatures controls arrange it: (groups, index of the first
+        group of the second row or None)."""
+        gname, sname, desc = self.c_group.currentText(), self.c_sort.currentText(), self.b_order.isChecked()
+        tiles = [t for t, _ in main]
+        if not self.cb_sep.isChecked():
+            return lib.group_cards(tiles, gname, sname, desc), None
+        creatures = [t for t in tiles if lib.card_type(t) == "Creature"]
+        rest = [t for t in tiles if lib.card_type(t) != "Creature"]
+        groups = lib.group_cards(creatures, gname, sname, desc)
+        brk = len(groups) if groups and rest else None
+        return groups + lib.group_cards(rest, gname, sname, desc), brk
+
     def _seed_layout(self):
-        """First time in the custom view: start from how the cards are stacked now (one column per card)."""
+        """Start the custom layout from how the cards are arranged now (one stack per group, e.g. per mana value)."""
         main, side = self._tiles()
-        groups = lib.group_cards([t for t, _ in main], self.c_group.currentText(), self.c_sort.currentText(),
-                                 self.b_order.isChecked())
+        groups, _ = self._main_groups(main)
         counts = {t.dkey: n for t, n in main}
-        cols = [[t.dkey] * counts[t.dkey] for _, items in groups for t in items]
+        cols = [[t.dkey for t in items for _ in range(counts[t.dkey])] for _, items in groups]   # one stack per group
         scols = [[t.dkey] * n for t, n in sorted(side, key=lambda x: x[0].name.lower())]
-        self.deck.seed_layout(cols, scols)
+        self.deck.seed_layout(cols, scols, sep=self.cb_sep.isChecked())
 
     def _custom_sections(self, main, side):
         tiles = {(t.dkey, False): t for t, _ in main}
@@ -907,8 +988,24 @@ class DeckEditorPage(QFrame):
         out = []
         for title, name, is_side in (("Main deck", "main", False), (SIDEBOARD, "side", True)):
             cols = [[tiles[(k, is_side)] for k in col if (k, is_side) in tiles] for col in self.deck.layout.get(name, [])]
-            out.append({"title": title, "side": is_side, "cols": [c for c in cols if c]})
+            cols = [c for c in cols if c]
+            brk = None
+            if not is_side and self.deck.layout.get("sep"):          # creatures first, the first other column starts row 2
+                brk = next((i for i, c in enumerate(cols) if lib.card_type(c[0]) != "Creature"), None)
+                brk = brk or None
+            out.append({"title": title, "side": is_side, "cols": cols, "brk": brk})
         return out
+
+    def _to_custom(self, card, pos):
+        """A card was dragged in a normal view: that arrangement becomes a Custom View, and the drag carries on in it.
+        Group / sort / Separate creatures keep their settings, so switching back to the normal view restores them."""
+        if not isinstance(card, Tile):
+            return
+        self.deck.layout = None
+        self._seed_layout()
+        self.c_view.setCurrentText(CUSTOM)
+        self.dirty = True
+        self.grid.begin_drag(card.key, pos)
 
     def _dropped(self, src, drop):
         """A card was dragged to a new place in the custom view."""
@@ -933,14 +1030,13 @@ class DeckEditorPage(QFrame):
             self._title()
             return
         keep = self.sel_tile.key if self.sel_tile else None
-        groups = lib.group_cards([t for t, _ in main], self.c_group.currentText(), self.c_sort.currentText(),
-                                 self.b_order.isChecked())
+        groups, break_at = self._main_groups(main)
         if side:
             groups.append((SIDEBOARD, sorted([t for t, _ in side], key=lambda t: t.name.lower())))
         self.grid.counts = {t.key: n for t, n in main + side}
         self.grid.sel = next((t for _, items in groups for t in items if t.key == keep), None)
         self.sel_tile = self.grid.sel
-        self.grid.set_groups(groups, keep_scroll=True)
+        self.grid.set_groups(groups, keep_scroll=True, break_at=break_at)
         self._sel_changed()
         self._stats(main)
         self._title()
@@ -955,15 +1051,12 @@ class DeckEditorPage(QFrame):
         self.stats.setText(f"Main deck {self.deck.main_count}   ·   Sideboard {self.deck.side_count}"
                            f"   ·   Colors {ci}{extra}")
 
-    def _name_edited(self, text: str):
-        if text != self.deck.name:
-            self.deck.name = text
-            self.dirty = True
-            self._title()
-
     def _title(self):
-        where = str(self.path) if self.path else "New deck (not saved)"
-        self.file_lbl.setText(where + ("   • unsaved changes" if self.dirty else ""))
+        """The box above the deck shows the path of the .dck file (and a dot while there are unsaved changes)."""
+        where = str(self.path) if self.path else ""
+        self.name.setText(where + ("   \u2022 unsaved changes" if where and self.dirty else ""))
+        self.name.setToolTip(where)
+        self.name.setCursorPosition(0)
 
     def deck_menu(self, t, pos):
         self.sel_tile = t
@@ -1039,10 +1132,10 @@ class DeckEditorPage(QFrame):
     def _load(self, deck: Deck, path):
         self.deck, self.path = deck, path
         self.sel_tile = None
-        self.name.blockSignals(True)
-        self.name.setText(deck.name)
-        self.name.blockSignals(False)
+        if path is not None:
+            deck.name = path.stem
         self.dirty = False
+        self._title()
         if deck.layout is not None and self.c_view.currentText() != CUSTOM:
             self.c_view.setCurrentText(CUSTOM)          # a deck saved with a custom layout opens the way you left it
         self.refresh_deck()
@@ -1078,6 +1171,7 @@ class DeckEditorPage(QFrame):
             path = Path(f)
             if path.suffix.lower() != ".dck":
                 path = path.with_suffix(".dck")
+        self.deck.name = path.stem                         # the deck is named after its file; Save as switches to the new file
         bad = self.deck.resolve(self._resolver())
         if bad:
             names = "\n".join(f"  {c.name}" for c in bad[:12])
@@ -1093,6 +1187,7 @@ class DeckEditorPage(QFrame):
         self.path = path
         self.last_dir = str(path.parent)
         self.dirty = False
+        self._title()
         try:
             self.main.history.add(self.deck.name.strip() or path.stem, str(path), self.deck.to_text(), 0,
                                   self.deck.main_count + self.deck.side_count)

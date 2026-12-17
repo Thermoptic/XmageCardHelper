@@ -14,7 +14,32 @@ from .theme import styled_menu
 from .widgets import Combo
 
 MIME = "application/x-xmage-helper-card"
+TYPES = ["All imports", "XMage Decks (.dck)", "Cardmarket (.csv)", "Pasted lists", "Single cards"]
 SORTS = ["Date (newest first)", "Date (oldest first)", "Name (A–Z)", "Name (Z–A)"]
+
+
+def _field(label: str, w: QWidget) -> QWidget:
+    box = QWidget()
+    v = QVBoxLayout(box)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(4)
+    cap = QLabel(label)
+    cap.setObjectName("fieldlabel")
+    v.addWidget(cap)
+    v.addWidget(w)
+    return box
+
+
+def type_of(e: dict) -> str:
+    """Which TYPES entry an import belongs to."""
+    if e.get("kind", "deck") == "card":
+        return TYPES[4]
+    path = (e.get("path") or "").lower()
+    if e.get("name", "").startswith("Cardmarket Import"):
+        return TYPES[2]
+    if path.endswith(".dck"):
+        return TYPES[1]
+    return TYPES[3] if not path else ""
 
 
 class CardList(QListWidget):
@@ -52,6 +77,10 @@ class ImportsPanel(QWidget):
         self.find.setPlaceholderText("Filter by name…")
         self.find.setClearButtonEnabled(True)
         self.find.setFixedHeight(36)
+        self.c_type = Combo()
+        self.c_type.addItems(TYPES)
+        self.c_type.setFixedHeight(36)
+        self.c_type.currentIndexChanged.connect(self._fill)
         self.c_sort = Combo()
         self.c_sort.addItems(SORTS)
         self.c_sort.setFixedHeight(36)
@@ -60,15 +89,15 @@ class ImportsPanel(QWidget):
 
         self.imports = QListWidget()
         self.imports.setObjectName("maybelist")
+        self.imports.setStyleSheet("QListWidget#maybelist::item { padding: 5px 12px; }")
         self.imports.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.imports.itemDoubleClicked.connect(lambda it: self.open_entry(it))
         self.imports.itemActivated.connect(lambda it: self.open_entry(it))
-        self.hint = QLabel("Double-click an import to list its cards.")
-        self.hint.setObjectName("muted")
         self.title = QLabel("")
         self.title.setStyleSheet("font-weight: 700; font-size: 11pt;")
         self.cards = CardList()
         self.cards.setObjectName("maybelist")
+        self.cards.setStyleSheet("QListWidget#maybelist::item { padding: 5px 12px; }")
         self.cards.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.cards.setDragEnabled(True)
         self.cards.setDefaultDropAction(Qt.CopyAction)
@@ -77,6 +106,8 @@ class ImportsPanel(QWidget):
         self.cards.currentRowChanged.connect(lambda _r: self.show_current())
         self.cards.itemDoubleClicked.connect(lambda _i: self._add(False))
         self.preview = preview_cls()
+        self.preview.card_getter = lambda: (lambda c: dict(c, qty=1) if c else None)(self.current())
+        self.preview.setCursor(Qt.OpenHandCursor)
         self.b_add = QPushButton("Add to deck")
         self.b_add.setObjectName("primary")
         self.b_sb = QPushButton("Add to sideboard")
@@ -87,8 +118,8 @@ class ImportsPanel(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        row.addWidget(self.find, 3)
-        row.addWidget(self.c_sort, 2)
+        row.addWidget(_field("TYPE", self.c_type), 1)
+        row.addWidget(_field("SORT BY", self.c_sort), 1)
         brow = QHBoxLayout()
         brow.setSpacing(8)
         brow.addWidget(self.b_add)
@@ -101,12 +132,12 @@ class ImportsPanel(QWidget):
         h.addStretch()
         h.addWidget(self.count)
         lay.addLayout(h)
+        lay.addWidget(self.find)
         lay.addLayout(row)
-        lay.addWidget(self.imports, 3)
-        lay.addWidget(self.hint)
+        lay.addWidget(self.imports, 1)
         lay.addWidget(self.title)
-        lay.addWidget(self.cards, 4)
-        lay.addWidget(self.preview, 5)
+        lay.addWidget(self.cards, 1)
+        lay.addWidget(self.preview, 1)
         lay.addLayout(brow)
         self.reload()
 
@@ -124,7 +155,9 @@ class ImportsPanel(QWidget):
 
     def _fill(self, *_):
         q = self.find.text().strip().lower()
-        shown = [e for e in self.entries if q in e.get("name", "").lower()]
+        want = self.c_type.currentText()
+        shown = [e for e in self.entries if q in e.get("name", "").lower()
+                 and (self.c_type.currentIndex() == 0 or type_of(e) == want)]
         s = self.c_sort.currentIndex()
         if s in (0, 1):
             shown.sort(key=self._when, reverse=(s == 0))
@@ -135,20 +168,13 @@ class ImportsPanel(QWidget):
         for e in shown:
             when = self._when(e)
             n = len(parse_deck_text(e.get("text", ""))) if e.get("kind", "deck") == "deck" else 1
-            it = QListWidgetItem(f"{e.get('name', '?')}\n{when:%Y-%m-%d}  ·  {n} card{'s' if n != 1 else ''}"
+            it = QListWidgetItem(f"{e.get('name', '?')}    ·    {when:%Y-%m-%d}    ·    {n} card{'s' if n != 1 else ''}"
                                  if when != datetime.min else e.get("name", "?"))
             it.setData(Qt.UserRole, e["id"])
             self.imports.addItem(it)
             if e["id"] == keep:
                 self.imports.setCurrentItem(it)
         self.count.setText(f"{len(shown)} of {len(self.entries)}" if q else f"{len(self.entries)} imports")
-        self.hint.setVisible(bool(shown))
-        if not shown:
-            self.hint.setText("Nothing matches." if self.entries else "No imports yet. Decks and Cardmarket lists you "
-                              "import show up here.")
-            self.hint.setVisible(True)
-        else:
-            self.hint.setText("Double-click an import to list its cards. Drag a card to the deck, or right-click it.")
 
     def open_entry(self, it):
         e = next((x for x in self.entries if x["id"] == it.data(Qt.UserRole)), None)

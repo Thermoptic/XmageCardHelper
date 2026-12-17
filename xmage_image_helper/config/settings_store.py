@@ -16,6 +16,7 @@ class Settings:
     client_dir: str = ""     # XMage client folder (contains db/ and lib/); derived when possible
     quality: str = "large"   # large | normal
     hide_unavailable: bool = True
+    middle_peek: bool = True   # hold the middle mouse button on a card to show it large
     theme: str = "light"     # light | dark
     accent: str = "Purple"   # a key of ui.colors.ACCENTS
     window_geometry: str = ""                          # base64 of QWidget.saveGeometry() (size, position, maximised)
@@ -31,6 +32,7 @@ class Settings:
     ed_sort: str = "Name"
     ed_desc: bool = False
     ed_search_open: bool = True
+    ed_sep: bool = False              # Deck Editor: creatures in a row of their own above the other cards
     ed_side: int = 0                  # which page of the right panel: 0 search, 1 maybeboard, 2 imports
     ed_split: list = field(default_factory=list)   # widths of the deck and search halves
     ed_dir: str = ""

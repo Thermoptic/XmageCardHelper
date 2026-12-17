@@ -14,6 +14,7 @@ from .deck_parser import parse_deck_text
 LAYOUT_RE = re.compile(r"^\s*LAYOUT\s+(\w+):\((\d+),(\d+)\)([^|]*)\|(.*)$", re.I | re.M)
 STACK_RE = re.compile(r"\(([^)]*)\)")
 STACK_ENTRY_RE = re.compile(r"\[(\w+[^:]*\w*):(\w+[\w*+-]*)\]")
+LAYOUT_SETTINGS_SEP = "(NONE,true,50)"
 LAYOUT_SETTINGS = "(NONE,false,50)"     # XMage's own sort / separate-creatures / card-size setting for a layout
 NAME_RE = re.compile(r"^\s*NAME:(.*)$", re.I | re.M)
 AUTHOR_RE = re.compile(r"^\s*AUTHOR:(.*)$", re.I | re.M)
@@ -87,8 +88,10 @@ class Deck:
     def _want(self, side: bool) -> dict:
         return {c.key: (c.side if side else c.main) for c in self.cards if (c.side if side else c.main)}
 
-    def seed_layout(self, main_cols: list, side_cols: list) -> None:
-        self.layout = {"main": [list(c) for c in main_cols if c], "side": [list(c) for c in side_cols if c]}
+    def seed_layout(self, main_cols: list, side_cols: list, sep: bool = False) -> None:
+        """sep: the main deck was laid out with the creatures in a row of their own (XMage's "separate creatures")."""
+        self.layout = {"main": [list(c) for c in main_cols if c], "side": [list(c) for c in side_cols if c],
+                       "sep": bool(sep)}
         self.sync_layout()
 
     def sync_layout(self) -> None:
@@ -228,17 +231,18 @@ class Deck:
                 out.append(self._line(c, c.side, True))
         if self.layout is not None:
             for name, label in (("main", "MAIN"), ("side", "SIDEBOARD")):
-                out.append(self._layout_line(label, self.layout.get(name, [])))
+                out.append(self._layout_line(label, self.layout.get(name, []),
+                                             bool(self.layout.get("sep")) and name == "main"))
         return "\n".join(out) + "\n"
 
-    def _layout_line(self, label: str, cols: list) -> str:
+    def _layout_line(self, label: str, cols: list, sep: bool = False) -> str:
         names = {c.key: c for c in self.cards}
         stacks = []
         for col in cols:
             entries = [f"[{names[k].set_code}:{names[k].number}]" for k in col if k in names and names[k].set_code]
             if entries:
                 stacks.append("(" + ",".join(entries) + ")")
-        return f"LAYOUT {label}:({1 if stacks else 0},{len(stacks)}){LAYOUT_SETTINGS}|" + "".join(stacks)
+        return f"LAYOUT {label}:({1 if stacks else 0},{len(stacks)}){LAYOUT_SETTINGS_SEP if sep else LAYOUT_SETTINGS}|" + "".join(stacks)
 
     @staticmethod
     def _line(c: DeckCard, n: int, side: bool) -> str:
@@ -254,7 +258,7 @@ class Deck:
         d.author = m.group(1).strip() if m else ""
         for e in parse_deck_text(text):
             d.add(e.name, e.set_code or "", e.number or "", e.qty, e.sideboard)
-        found = {}
+        found, sep = {}, False
         for m in LAYOUT_RE.finditer(text):
             stacks = []
             for st in STACK_RE.findall(m.group(5)):
@@ -262,8 +266,10 @@ class Deck:
                 if keys:
                     stacks.append(keys)
             found["side" if m.group(1).upper() == "SIDEBOARD" else "main"] = stacks
+            if m.group(1).upper() != "SIDEBOARD" and ",true," in m.group(4).lower():
+                sep = True
         if found:
-            d.layout = {"main": found.get("main", []), "side": found.get("side", [])}
+            d.layout = {"main": found.get("main", []), "side": found.get("side", []), "sep": sep}
             d.sync_layout()
         return d
 

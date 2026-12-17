@@ -125,6 +125,8 @@ class DatabasePage(QFrame):
 
         self.grid = CardGrid()
         self.grid.activated.connect(self.show_large)
+        self.grid.peek.connect(self.peek)
+        self.grid.unpeek.connect(self.unpeek)
         self.grid.context.connect(self.context_menu)
 
         lay = QVBoxLayout(self)
@@ -309,6 +311,7 @@ class DatabasePage(QFrame):
         clip = QGuiApplication.clipboard()
         menu = styled_menu(self)
         a_big = menu.addAction("Show larger")
+        a_mb = menu.addAction("Add to Maybeboard")
         menu.addSeparator()
         a_name = menu.addAction("Copy card name")
         a_path = menu.addAction("Copy image file path")
@@ -318,6 +321,8 @@ class DatabasePage(QFrame):
         chosen = menu.exec(pos)
         if chosen is a_big:
             self.show_large(card)
+        elif chosen is a_mb:
+            self.main.editor_page.maybeboard_add(card.name, card.set_code, card.number)
         elif chosen is a_name:
             clip.setText(card.name)
         elif chosen is a_path:
@@ -328,16 +333,14 @@ class DatabasePage(QFrame):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(card.path).parent)))
 
     def show_large(self, card):
-        pm = QPixmap(str(card.path))
-        if pm.isNull():
-            return
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f"{card.name} — {card.label}")
-        lay = QVBoxLayout(dlg)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lbl = QLabel()
-        scr = self.screen().availableGeometry() if self.screen() else None
-        maxh = int(scr.height() * 0.8) if scr else 760
-        lbl.setPixmap(pm.scaledToHeight(min(maxh, pm.height()), Qt.SmoothTransformation))
-        lay.addWidget(lbl)
-        dlg.exec()
+        """Double-click / "Show larger": the bare image over the window; again (or a click on it) hides it."""
+        if card.path:
+            self.main.card_overlay.toggle(card.path)
+
+    def peek(self, card):
+        """Middle button held: show the card, if the option is on."""
+        if card is not None and card.path and self.main.settings.middle_peek:
+            self.main.card_overlay.show_card(card.path)
+
+    def unpeek(self):
+        self.main.card_overlay.hide()

@@ -45,9 +45,13 @@ class _Thumb(QRunnable):
 
 class CardGrid(QAbstractScrollArea):
     activated = Signal(object)                 # double-click on a card (LibCard)
+    break_at = None                            # group index that starts a new row (Separate creatures)
+    peek = Signal(object)                      # middle button pressed on a card
+    unpeek = Signal()                          # middle button released
     context = Signal(object, QPoint)           # right-click on a card, global position
     selected = Signal(object)
     external_drop = Signal(dict, object)       # a card dragged in from the Imports list: (card data, drop target or None)
+    custom_request = Signal(object, object)    # a card was dragged in a normal view: (card, viewport pos) -> make it a Custom View
     drop_request = Signal(object, object)      # custom view: (source (section, column, index), target dict)
 
     def __init__(self):
@@ -56,6 +60,8 @@ class CardGrid(QAbstractScrollArea):
         self.viewport().setAttribute(Qt.WA_OpaquePaintEvent, True)
         self.setAcceptDrops(True)
         self.viewport().setMouseTracking(True)
+        self.ext_factory = None                # dict -> card to draw, for a card dragged in from a side panel
+        self._ext = None
         self._hover = None                     # (section, item) of a stacked card lifted to full view while the mouse is on it
         self.verticalScrollBar().valueChanged.connect(lambda _v: self._set_hover(None))
         self.viewport().setAcceptDrops(True)
@@ -77,6 +83,7 @@ class CardGrid(QAbstractScrollArea):
         self._sig.loaded.connect(self._thumb_loaded)
         self.empty_text = ""
         self.custom: list = []                 # custom view: [{"title", "side", "cols": [[card, ...], ...]}]
+        self._press_plain = None               # (viewport pos, card) of a left press in a normal (not custom) view
         self._press = None                     # (viewport pos, (section, column, index)) of a left press on a card
         self._drag = None                      # {"src": (section, column, index), "card": card, "pos": QPoint}
         self._drop = None                      # where the dragged card would land
@@ -85,8 +92,10 @@ class CardGrid(QAbstractScrollArea):
         self._scroller.timeout.connect(self._auto_scroll)
 
     # ------------------------------------------------------------ data / size
-    def set_groups(self, groups: list, keep_scroll: bool = False):
+    def set_groups(self, groups: list, keep_scroll: bool = False, break_at=None):
+        """break_at: index of the first group that must start a new row (Separate creatures)."""
         self.groups = groups
+        self.break_at = break_at
         self._relayout(keep_scroll=keep_scroll)
 
     def set_tile_width(self, w: int):
@@ -102,6 +111,7 @@ class CardGrid(QAbstractScrollArea):
 
     def set_custom(self, sections: list, keep_scroll: bool = True):
         self.custom = sections
+        self.break_at = None
         self.groups = [(sec["title"], sum(sec["cols"], [])) for sec in sections]
         self._relayout(keep_scroll=keep_scroll)
 
@@ -214,8 +224,9 @@ class CardGrid(QAbstractScrollArea):
                 bottom = top + th * 0.5
             else:
                 x, row_top, row_h, first = MARGIN, top, 0.0, 0
+                brk = area.get("brk")                                  # Separate creatures: this column starts row two
                 for ci, col in enumerate(cols):
-                    if x > MARGIN and x + w > vw - MARGIN:           # wrap to the next row of columns
+                    if x > MARGIN and (x + w > vw - MARGIN or ci == brk):           # wrap to the next row of columns
                         bands.append((row_top, row_top + row_h, first, ci))
                         x, row_top, row_h, first = MARGIN, row_top + row_h + SEC_GAP, 0.0, ci
                     ch = th + (len(col) - 1) * off
@@ -240,9 +251,11 @@ class CardGrid(QAbstractScrollArea):
         w = self._text_w if self._text else self.tile_w
         hh = HEADER_H - 8 if multi else 0
         x, y, row_top, row_bottom = MARGIN, 12, 12, 12
-        for title, cards in self.groups:
+        for gi, (title, cards) in enumerate(self.groups):
             cards = self._expand(cards)
             collapsed = title in self.collapsed
+            if gi == self.break_at and x > MARGIN:
+                x, row_top = MARGIN, row_bottom + SEC_GAP
             if self._text:
                 body = 0 if collapsed else len(cards) * self._row_h
             else:
@@ -355,14 +368,32 @@ class CardGrid(QAbstractScrollArea):
                         p.setBrush(Qt.NoBrush)
                         p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), radius, radius)
                         break
+        if self._drag is not None:
+            self._paint_drag(p)
+        elif self._drop is not None and self._custom:
+            self._paint_landing(p, self._ext)
+
+    def _paint_landing(self, p: QPainter, card):
+        """A ghost of the card where it would land, and the line that marks the gap."""
+        drop = self._drop
+        if not drop:
+            return
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C.ACCENT))
+        p.drawRoundedRect(drop["rect"], 3, 3)
+        g, radius = drop["ghost"], self.tile_w * 0.047
+        p.setOpacity(0.5)
+        if card is not None:
+            self._paint_tile(p, card, g, radius, QFont(self.font()), QFont(self.font()))
+        p.setOpacity(1.0)
+        p.setPen(QPen(QColor(C.ACCENT), 2, Qt.DashLine))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(g, radius, radius)
 
     def _paint_drag(self, p: QPainter):
         """The card under the cursor and the place where it would land."""
-        d, drop = self._drag, self._drop
-        if drop:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(C.ACCENT))
-            p.drawRoundedRect(drop["rect"], 3, 3)
+        d = self._drag
+        self._paint_landing(p, d["card"])
         pos = d["pos"]
         r = QRectF(pos.x() - self.tile_w / 2, pos.y() + self.verticalScrollBar().value() - self.tile_h * 0.15,
                    self.tile_w, self.tile_h)
@@ -509,7 +540,7 @@ class CardGrid(QAbstractScrollArea):
             return None
         if not sec["colrects"]:                                   # an empty area: the first column
             r = QRectF(MARGIN, sec["y"] + sec["hh"], 6, th * 0.5)
-            return {"sec": si, "col": 0, "idx": 0, "new": True, "rect": r}
+            return {"sec": si, "col": 0, "idx": 0, "new": True, "rect": r, "ghost": QRectF(MARGIN, r.top(), w, th)}
         band = sec["bands"][-1]                                    # which row of columns the cursor is in
         for b in sec["bands"]:
             if y < b[1] + SEC_GAP / 2:
@@ -524,15 +555,18 @@ class CardGrid(QAbstractScrollArea):
                 idx = int(max(0, min(n, round((y - cr.top()) / off - 0.35)))) if n > 1 else (1 if y > cr.top() + th / 2 else 0)
                 iy = cr.top() + (idx * off if idx < n else (n - 1) * off + th)
                 return {"sec": si, "col": ci, "idx": idx, "new": False,
-                        "rect": QRectF(cr.left(), iy - 3, cr.width(), 6)}
+                        "rect": QRectF(cr.left(), iy - 3, cr.width(), 6),
+                        "ghost": QRectF(cr.left(), cr.top() + idx * off, w, th)}
         for ci in range(first, end):                                # otherwise: a new column before the nearest one
             cr = sec["colrects"][ci]
             if x < cr.center().x():
+                lx = cr.left() - COL_GAP / 2
                 return {"sec": si, "col": ci, "idx": 0, "new": True,
-                        "rect": QRectF(cr.left() - COL_GAP / 2 - 3, top, 6, bottom - top)}
+                        "rect": QRectF(lx - 3, top, 6, bottom - top), "ghost": QRectF(lx - w / 2, top, w, th)}
         cr = sec["colrects"][end - 1]
+        lx = cr.right() + COL_GAP / 2
         return {"sec": si, "col": end, "idx": 0, "new": True,
-                "rect": QRectF(cr.right() + COL_GAP / 2 - 3, top, 6, bottom - top)}
+                "rect": QRectF(lx - 3, top, 6, bottom - top), "ghost": QRectF(lx - w / 2, top, w, th)}
 
     @staticmethod
     def _cols_of(sec: dict, ci: int) -> list:
@@ -551,8 +585,22 @@ class CardGrid(QAbstractScrollArea):
         self._drop = self._drop_target(self._drag["pos"])
         self.viewport().update()
 
+    def begin_drag(self, key: str, pos: QPoint):
+        """Start dragging the card with this key right away (used when a normal view just became a Custom View)."""
+        for si, sec in enumerate(self.custom):
+            for ci, col in enumerate(sec["cols"]):
+                for ii, card in enumerate(col):
+                    if card.key == key:
+                        self._press = None
+                        self._drag = {"src": (si, ci, ii), "card": card, "pos": pos}
+                        self._drop = self._drop_target(pos)
+                        self.viewport().setCursor(Qt.ClosedHandCursor)
+                        self._scroller.start()
+                        self.viewport().update()
+                        return
+
     def _end_drag(self):
-        self._drag = self._drop = self._press = None
+        self._drag = self._drop = self._press = self._press_plain = None
         self._scroller.stop()
         self.viewport().unsetCursor()
         self.viewport().update()
@@ -561,6 +609,14 @@ class CardGrid(QAbstractScrollArea):
         if self._stacks and not (e.buttons() & Qt.LeftButton) and self._drag is None:
             x, y = e.position().x(), e.position().y() + self.verticalScrollBar().value()
             self._set_hover(self._raised_at(x, y) or self._top_item_at(x, y))
+        if not self._custom and not self._text and self._press_plain is not None and (e.buttons() & Qt.LeftButton):
+            pos = e.position().toPoint()
+            if (pos - self._press_plain[0]).manhattanLength() > 10:
+                card = self._press_plain[1]
+                self._press_plain = None
+                self.custom_request.emit(card, pos)          # the editor turns this view into a Custom View ...
+                if self._drag is not None:
+                    return
         if self._custom and (e.buttons() & Qt.LeftButton):
             pos = e.position().toPoint()
             if self._drag is None and self._press is not None:
@@ -577,19 +633,27 @@ class CardGrid(QAbstractScrollArea):
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MiddleButton:
+            self.unpeek.emit()
         if self._drag is not None:
             src, drop = self._drag["src"], self._drop
             self._end_drag()
             if drop is not None:
                 self.drop_request.emit(src, drop)
             return
-        self._press = None
+        self._press = self._press_plain = None
         super().mouseReleaseEvent(e)
 
     # ---- cards dragged in from the Imports list
     def dragEnterEvent(self, e):
         if e.mimeData().hasFormat("application/x-xmage-helper-card"):
             e.acceptProposedAction()
+            import json
+            try:
+                c = json.loads(bytes(e.mimeData().data("application/x-xmage-helper-card")).decode("utf-8"))
+                self._ext = self.ext_factory(c) if self.ext_factory else None
+            except (ValueError, KeyError):
+                self._ext = None
 
     def dragMoveEvent(self, e):
         if e.mimeData().hasFormat("application/x-xmage-helper-card"):
@@ -599,7 +663,7 @@ class CardGrid(QAbstractScrollArea):
                 self.viewport().update()
 
     def dragLeaveEvent(self, e):
-        self._drop = None
+        self._drop = self._ext = None
         self.viewport().update()
 
     def dropEvent(self, e):
@@ -608,7 +672,7 @@ class CardGrid(QAbstractScrollArea):
             return
         card = json.loads(bytes(e.mimeData().data("application/x-xmage-helper-card")).decode("utf-8"))
         drop = self._drop_target(e.position().toPoint()) if self._custom else None
-        self._drop = None
+        self._drop = self._ext = None
         self.viewport().update()
         e.acceptProposedAction()
         self.external_drop.emit(card, drop)
@@ -629,9 +693,12 @@ class CardGrid(QAbstractScrollArea):
                 self.sel = hit[1]
                 self.selected.emit(hit[1])
                 self.viewport().update()
+                self._press_plain = None if self._custom or self._text else (e.position().toPoint(), hit[1])
                 if self._custom:
                     loc = self._locate(e.position().toPoint())
                     self._press = (e.position().toPoint(), loc[:3]) if loc else None
+        elif e.button() == Qt.MiddleButton and hit and hit[0] == "card":
+            self.peek.emit(hit[1])
         elif e.button() == Qt.RightButton and hit and hit[0] == "card":
             self.sel = hit[1]
             self.selected.emit(hit[1])

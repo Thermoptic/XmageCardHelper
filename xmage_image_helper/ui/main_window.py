@@ -35,6 +35,7 @@ from .settings_page import SettingsPage
 from .theme import _asset, apply_theme, confirm, styled_menu
 from .icons import clock_icon, copy_icon, database_icon, deck_icon, editor_icon, gear_icon
 from .titlebar import TitleBar
+from .card_overlay import CardOverlay
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +45,27 @@ ICON = {"valid": "EXISTS", "missing": "NEW   ", "invalid": "BROKEN"}
 
 class PreviewLabel(QLabel):
     resized = Signal()
+    full = None          # () -> the full-size pixmap of the card shown, set by MainWindow
+
+    def _ov(self):
+        return getattr(self.window(), "card_overlay", None)
+
+    def mouseDoubleClickEvent(self, e):
+        pm = self.full() if self.full else None
+        if e.button() == Qt.LeftButton and pm is not None and self._ov() is not None:
+            self._ov().toggle(pm)
+
+    def mousePressEvent(self, e):
+        pm = self.full() if self.full else None
+        if e.button() == Qt.MiddleButton and pm is not None and self._ov() is not None \
+                and self.window().settings.middle_peek:
+            self._ov().show_card(pm)
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MiddleButton and self._ov() is not None:
+            self._ov().hide()
+        super().mouseReleaseEvent(e)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -120,12 +142,14 @@ class MainWindow(QMainWindow):
         self._busy = False
 
         self.setWindowTitle("XMage Image Helper")
+        self.card_overlay = None   # created after the UI exists
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self._back = QPixmap(str(_asset("assets/card_back.jpg")))
         self._cur_pm: Optional[QPixmap] = None
         self.resize(1500, 960)
         self.setMinimumSize(1120, 760)
         self._build()
+        self.card_overlay = CardOverlay(self)
         self._restore_window()
         QApplication.instance().installEventFilter(self)
         self.refresh_dir_status()
@@ -287,6 +311,7 @@ class MainWindow(QMainWindow):
         self.shadow.setOffset(0, 10)
         self.shadow.setColor(QColor(0, 0, 0, 120))
         self.preview.setGraphicsEffect(self.shadow)
+        self.preview.full = lambda: self._cur_pm
         self.preview.resized.connect(lambda: self._cur_pm is not None and self._set_pix(self._cur_pm))
         self.preview.setObjectName("preview")
         self.preview.setAlignment(Qt.AlignCenter)
@@ -610,7 +635,7 @@ class MainWindow(QMainWindow):
 
     def settings_saved(self, new: Settings):
         old_client = self.settings.client_dir
-        for k in ("images_dir", "client_dir", "quality", "hide_unavailable", "theme", "accent"):
+        for k in ("images_dir", "client_dir", "quality", "hide_unavailable", "middle_peek", "theme", "accent"):
             setattr(self.settings, k, getattr(new, k))
         self.store.save(self.settings)
         self.refresh_dir_status()

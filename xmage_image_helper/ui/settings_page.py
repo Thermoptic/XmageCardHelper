@@ -161,6 +161,8 @@ class SettingsPage(QWidget):
         form2.addRow("Image quality", self.quality)
         dv.addLayout(form2)
         dv.addWidget(self.hide)
+        self.peek = QCheckBox("Hold the middle mouse button on a card to show it large")
+        dv.addWidget(self.peek)
         dv.addWidget(_text("Changing a folder never moves or deletes existing XMage files.", muted=True))
         v.addWidget(d)
         v.addStretch(1)
@@ -197,6 +199,7 @@ class SettingsPage(QWidget):
         self.swatches[self.accent].setChecked(True)
         self.quality.setCurrentIndex(0 if s.quality == "large" else 1)
         self.hide.setChecked(s.hide_unavailable)
+        self.peek.setChecked(s.middle_peek)
         self.panel.set_paths(s.images_dir, s.client_dir)
         self.repaint_theme_bits()
 
@@ -213,6 +216,7 @@ class SettingsPage(QWidget):
         s.client_dir = self.panel.client_dir()
         s.quality = self.quality.currentData()
         s.hide_unavailable = self.hide.isChecked()
+        s.middle_peek = self.peek.isChecked()
         s.theme = self.mode.currentData()
         s.accent = self.accent
         self.saved.emit(s)
