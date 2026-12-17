@@ -438,3 +438,25 @@ def test_deck_add_at_layout():
     d.add_at("A", "ELD", "1", 1, False, 1, 3, False)           # another A at the bottom of column 1
     assert d.layout["main"][1] == ["ELD|1", "ELD|3", "ELD|2", "ELD|1"]
     assert d.find("ELD|1").main == 2
+
+
+def test_deck_layout_separate_creatures_rows(tmp_path):
+    """XMage writes two rows (creatures, other cards) with padding "()" and keeps sort / card size: so do we."""
+    from xmage_image_helper.services.deck_writer import write_dck, read_dck
+    src = ("NAME:t\n2 [ELD:1] A\n1 [ELD:2] B\n1 [ELD:3] C\n1 [ELD:4] D\n"
+           "LAYOUT MAIN:(2,3)(CMC,true,68)|()([ELD:1],[ELD:1])([ELD:2])([ELD:3])()([ELD:4])\n"
+           "LAYOUT SIDEBOARD:(1,0)(NONE,false,50)|\n")
+    p = tmp_path / "t.dck"
+    p.write_text(src, encoding="utf-8")
+    d = read_dck(p)
+    assert d.layout["main"] == [["ELD|1", "ELD|1"], ["ELD|2"], ["ELD|3"], ["ELD|4"]]
+    assert d.layout["sep"] is True and d.layout["sort"] == "CMC" and d.layout["size"] == 68
+    d.layout["brk"] = 2                                   # the editor works this out from the card types
+    out = tmp_path / "o.dck"
+    write_dck(out, d)
+    line = [l for l in out.read_text(encoding="utf-8").splitlines() if l.startswith("LAYOUT MAIN")][0]
+    assert line == "LAYOUT MAIN:(2,3)(CMC,true,68)|()([ELD:1],[ELD:1])([ELD:2])([ELD:3])()([ELD:4])"   # exactly as read
+    d.layout["brk"] = 1                                   # rows changed: padded with empty stacks
+    write_dck(out, d)
+    line = [l for l in out.read_text(encoding="utf-8").splitlines() if l.startswith("LAYOUT MAIN")][0]
+    assert line == "LAYOUT MAIN:(2,3)(CMC,true,68)|([ELD:1],[ELD:1])()()([ELD:2])([ELD:3])([ELD:4])"

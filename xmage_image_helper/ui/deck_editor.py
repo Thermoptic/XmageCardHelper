@@ -57,6 +57,9 @@ class Tile:
         return f"{self.set_code} #{self.number}" if self.set_code else "no printing"
 
 
+XMAGE_SORT = {"Mana Value": "CMC", "Type": "CARD_TYPE", "Color": "COLOR"}   # our grouping -> XMage's sort mode
+
+
 class Preview(QLabel):
     """A card image that keeps its shape when the space changes."""
 
@@ -980,7 +983,8 @@ class DeckEditorPage(QFrame):
         counts = {t.dkey: n for t, n in main}
         cols = [[t.dkey for t in items for _ in range(counts[t.dkey])] for _, items in groups]   # one stack per group
         scols = [[t.dkey] * n for t, n in sorted(side, key=lambda x: x[0].name.lower())]
-        self.deck.seed_layout(cols, scols, sep=self.cb_sep.isChecked())
+        self.deck.seed_layout(cols, scols, sep=self.cb_sep.isChecked(),
+                              sort=XMAGE_SORT.get(self.c_group.currentText(), "NONE"))
 
     def _custom_sections(self, main, side):
         tiles = {(t.dkey, False): t for t, _ in main}
@@ -990,9 +994,15 @@ class DeckEditorPage(QFrame):
             cols = [[tiles[(k, is_side)] for k in col if (k, is_side) in tiles] for col in self.deck.layout.get(name, [])]
             cols = [c for c in cols if c]
             brk = None
-            if not is_side and self.deck.layout.get("sep"):          # creatures first, the first other column starts row 2
-                brk = next((i for i, c in enumerate(cols) if lib.card_type(c[0]) != "Creature"), None)
-                brk = brk or None
+            if not is_side and self.deck.layout.get("sep"):
+                # Separate creatures: creature stacks first, the first stack of other cards starts row 2. The break is
+                # also stored in the layout, so the file is written as XMage's two rows.
+                full = next((i for i, c in enumerate(cols) if lib.card_type(c[0]) not in ("Creature", "Unknown")),
+                            len(cols))
+                self.deck.layout["brk"] = full
+                brk = full if 0 < full < len(cols) else None
+            elif not is_side:
+                self.deck.layout.pop("brk", None)
             out.append({"title": title, "side": is_side, "cols": cols, "brk": brk})
         return out
 
@@ -1136,6 +1146,17 @@ class DeckEditorPage(QFrame):
             deck.name = path.stem
         self.dirty = False
         self._title()
+        if deck.layout is not None:
+            # the file's own sorting: XMage's sort mode and "separate creatures" become the group / separate settings,
+            # so leaving the Custom View shows the same arrangement
+            g = {v: k for k, v in XMAGE_SORT.items()}.get(deck.layout.get("sort", ""))
+            if g:
+                self.c_group.blockSignals(True)
+                self.c_group.setCurrentText(g)
+                self.c_group.blockSignals(False)
+            self.cb_sep.blockSignals(True)
+            self.cb_sep.setChecked(bool(deck.layout.get("sep")))
+            self.cb_sep.blockSignals(False)
         if deck.layout is not None and self.c_view.currentText() != CUSTOM:
             self.c_view.setCurrentText(CUSTOM)          # a deck saved with a custom layout opens the way you left it
         self.refresh_deck()
@@ -1171,6 +1192,8 @@ class DeckEditorPage(QFrame):
             path = Path(f)
             if path.suffix.lower() != ".dck":
                 path = path.with_suffix(".dck")
+        if self.deck.layout is not None:
+            self._custom_sections(*self._tiles())            # brings the stored creature/other-cards row break up to date
         self.deck.name = path.stem                         # the deck is named after its file; Save as switches to the new file
         bad = self.deck.resolve(self._resolver())
         if bad:

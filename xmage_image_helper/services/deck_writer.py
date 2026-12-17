@@ -88,10 +88,12 @@ class Deck:
     def _want(self, side: bool) -> dict:
         return {c.key: (c.side if side else c.main) for c in self.cards if (c.side if side else c.main)}
 
-    def seed_layout(self, main_cols: list, side_cols: list, sep: bool = False) -> None:
+    def seed_layout(self, main_cols: list, side_cols: list, sep: bool = False, sort: str = "NONE") -> None:
         """sep: the main deck was laid out with the creatures in a row of their own (XMage's "separate creatures")."""
         self.layout = {"main": [list(c) for c in main_cols if c], "side": [list(c) for c in side_cols if c],
                        "sep": bool(sep)}
+        if sort != "NONE":
+            self.layout["sort"] = sort
         self.sync_layout()
 
     def sync_layout(self) -> None:
@@ -232,17 +234,40 @@ class Deck:
         if self.layout is not None:
             for name, label in (("main", "MAIN"), ("side", "SIDEBOARD")):
                 out.append(self._layout_line(label, self.layout.get(name, []),
-                                             bool(self.layout.get("sep")) and name == "main"))
+                                             bool(self.layout.get("sep")) and name == "main",
+                                             self.layout.get("brk") if name == "main" else None))
         return "\n".join(out) + "\n"
 
-    def _layout_line(self, label: str, cols: list, sep: bool = False) -> str:
+    def _layout_line(self, label: str, cols: list, sep: bool = False, brk: Optional[int] = None) -> str:
+        """XMage's format: LAYOUT <area>:(rows,columns per row)(sort,separate creatures,card size %)|stack stack ...
+        With "separate creatures" there are two rows (creatures, everything else), listed row after row; a row with
+        fewer columns than the other is padded with empty stacks "()"."""
         names = {c.key: c for c in self.cards}
         stacks = []
         for col in cols:
             entries = [f"[{names[k].set_code}:{names[k].number}]" for k in col if k in names and names[k].set_code]
             if entries:
                 stacks.append("(" + ",".join(entries) + ")")
-        return f"LAYOUT {label}:({1 if stacks else 0},{len(stacks)}){LAYOUT_SETTINGS_SEP if sep else LAYOUT_SETTINGS}|" + "".join(stacks)
+        sort = self.layout.get("sort", "NONE") if sep or label == "MAIN" else "NONE"
+        size = self.layout.get("size", 50) if label == "MAIN" else 50
+        settings = f"({sort},{'true' if sep else 'false'},{size})"
+        if sep and brk is not None:
+            row1, row2 = stacks[:brk], stacks[brk:]
+            gaps = self.layout.get("gaps")
+            if gaps and (gaps[1], gaps[2]) == (len(row1), len(row2)):
+                width = gaps[0]
+
+                def pad(row, holes):
+                    out, it = [], iter(row)
+                    for i in range(width):
+                        out.append("()" if i in holes else next(it, "()"))
+                    return out
+                stacks = pad(row1, gaps[3]) + pad(row2, gaps[4])
+            else:
+                width = max(len(row1), len(row2), 1)
+                stacks = row1 + ["()"] * (width - len(row1)) + row2 + ["()"] * (width - len(row2))
+            return f"LAYOUT {label}:(2,{width}){settings}|" + "".join(stacks)
+        return f"LAYOUT {label}:({1 if stacks else 0},{len(stacks)}){settings}|" + "".join(stacks)
 
     @staticmethod
     def _line(c: DeckCard, n: int, side: bool) -> str:
@@ -258,18 +283,32 @@ class Deck:
         d.author = m.group(1).strip() if m else ""
         for e in parse_deck_text(text):
             d.add(e.name, e.set_code or "", e.number or "", e.qty, e.sideboard)
-        found, sep = {}, False
+        found, sep, opts = {}, False, {}
         for m in LAYOUT_RE.finditer(text):
-            stacks = []
+            stacks, raw = [], []
+            rows, per_row = int(m.group(2)), int(m.group(3))
             for st in STACK_RE.findall(m.group(5)):
                 keys = [f"{a.upper()}|{b.lower()}" for a, b in STACK_ENTRY_RE.findall(st)]
-                if keys:
+                raw.append(bool(keys))
+                if keys:                                  # empty stacks "()" only pad the rows and are dropped
                     stacks.append(keys)
             found["side" if m.group(1).upper() == "SIDEBOARD" else "main"] = stacks
-            if m.group(1).upper() != "SIDEBOARD" and ",true," in m.group(4).lower():
-                sep = True
+            if m.group(1).upper() != "SIDEBOARD":
+                part = m.group(4).strip("()").split(",")
+                if len(part) == 3:
+                    sep = part[1].strip().lower() == "true"
+                    if part[0].strip().upper() != "NONE":
+                        opts["sort"] = part[0].strip().upper()
+                    if part[2].strip().isdigit() and int(part[2]) != 50:
+                        opts["size"] = int(part[2])
+                if rows == 2 and per_row > 0 and len(raw) == 2 * per_row and not all(raw):
+                    # where XMage had empty stacks (e.g. a mana value nobody uses): written back the same way
+                    # as long as the number of stacks in both rows is unchanged
+                    g1 = [i for i, ok in enumerate(raw[:per_row]) if not ok]
+                    g2 = [i for i, ok in enumerate(raw[per_row:]) if not ok]
+                    opts["gaps"] = (per_row, per_row - len(g1), per_row - len(g2), g1, g2)
         if found:
-            d.layout = {"main": found.get("main", []), "side": found.get("side", []), "sep": sep}
+            d.layout = {"main": found.get("main", []), "side": found.get("side", []), "sep": sep, **opts}
             d.sync_layout()
         return d
 
